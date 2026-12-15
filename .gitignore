@@ -1,0 +1,12 @@
+build/
+build-*/
+roms/
+*.bin
+*.rom
+*.syx
+*.wav
+*.user
+.vs/
+.vscode/
+.DS_Store
+Thumbs.db

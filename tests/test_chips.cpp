@@ -1,0 +1,233 @@
+#include "dsp/StereoChorus.h"
+#include "emu/Ym3419Ryp7.h"
+#include "emu/Ym3420Opu.h"
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <vector>
+
+using namespace pss680;
+
+namespace {
+
+int gFailures = 0;
+
+void check(bool cond, const char* msg) {
+    if (!cond) {
+        std::printf("  [FAIL] %s\n", msg);
+        ++gFailures;
+    } else {
+        std::printf("  [PASS] %s\n", msg);
+    }
+}
+
+double measureFreqHz(const std::vector<float>& buf, double sr) {
+    // Count positive-going zero crossings in steady state (skip first 10%)
+    size_t start = buf.size() / 10;
+    size_t firstCross = 0, lastCross = 0;
+    int crossings = 0;
+    for (size_t i = start + 1; i < buf.size(); ++i) {
+        if (buf[i - 1] <= 0.0f && buf[i] > 0.0f) {
+            if (crossings == 0) firstCross = i;
+            lastCross = i;
+            ++crossings;
+        }
+    }
+    if (crossings < 4 || lastCross <= firstCross) return 0.0;
+    return double(crossings - 1) * sr / double(lastCross - firstCross);
+}
+
+void writeVoicePitch(Ym3420Opu& opu, int voice, uint16_t fnum, uint8_t block) {
+    int g = voice >> 1;
+    uint8_t sBit = (voice & 1) ? 0x80u : 0x00u;
+    opu.writeReg(uint8_t(0x28 + g), uint8_t(sBit | ((fnum >> 6) & 0x1Fu)));
+    opu.writeReg(uint8_t(0x30 + g), uint8_t(sBit | (fnum & 0x3Fu)));
+    opu.writeReg(uint8_t(0x38 + g), uint8_t(sBit | (((fnum >> 11) & 0x03u) << 5) | ((block & 0x07u) << 2)));
+}
+
+void setupPureSineVoice(Ym3420Opu& opu, int voice, uint8_t sinTbl = 0, bool egReverb = false) {
+    int g = voice >> 1;
+    uint8_t sBit = (voice & 1) ? 0x80u : 0x00u;
+    uint8_t opBase = uint8_t(((voice & 1) ? 0x10 : 0x00) + g);
+
+    opu.writeReg(uint8_t(0x20 + g), uint8_t(sBit | 0x40u)); // out enable, FB=0
+    opu.writeReg(uint8_t(0x18 + g), sBit);                  // PMS=0, AMS=0
+    // Modulator silent (TL=127)
+    opu.writeReg(uint8_t(0x40 + opBase), 0x01);
+    opu.writeReg(uint8_t(0x60 + opBase), 0x7F);
+    opu.writeReg(uint8_t(0x80 + opBase), 0x3F);
+    opu.writeReg(uint8_t(0xA0 + opBase), 0x00);
+    opu.writeReg(uint8_t(0xC0 + opBase), 0x00);
+    opu.writeReg(uint8_t(0xE0 + opBase), 0x08);
+    // Carrier full level (TL=0), instant attack, infinite sustain (D2R=0), RR=8
+    opu.writeReg(uint8_t(0x48 + opBase), 0x01);
+    opu.writeReg(uint8_t(0x68 + opBase), uint8_t(egReverb ? 0x80u : 0x00u));
+    opu.writeReg(uint8_t(0x88 + opBase), 0x3F);
+    opu.writeReg(uint8_t(0xA8 + opBase), 0x00);
+    opu.writeReg(uint8_t(0xC8 + opBase), uint8_t((sinTbl & 3u) << 6));
+    opu.writeReg(uint8_t(0xE8 + opBase), 0x08);
+}
+
+} // namespace
+
+int main() {
+    std::printf("=== OpenAM-PSS680: YM3420 OPU, YM3419 RYP7 & StereoChorus Verification ===\n");
+
+    // 1. YM3420 exact pitch test using Yamaha's own $5D7B F-Numbers!
+    {
+        Ym3420Opu opu;
+        setupPureSineVoice(opu, 0);
+        writeVoicePitch(opu, 0, 4027, 4); // A4 from ROM $5D7B
+        opu.writeReg(0x08, 0x18 | 0);     // Key-on voice 0 (group 0, sub-voice 0)
+
+        std::vector<float> buf(12000);
+        for (auto& s : buf) s = opu.clockSample();
+        double hzA4 = measureFreqHz(buf, Ym3420Opu::kSampleRate);
+        double centsA4 = 1200.0 * std::log2(hzA4 / 440.0);
+        std::printf("  Measured A4 = %.3f Hz (%.2f cents)\n", hzA4, centsA4);
+        check(std::abs(centsA4) < 1.0, "YM3420 A4 tuning within +/-1.0 cent of 440.0 Hz");
+
+        // Test sub-voice 1 (odd voice index 1 on group 0) at C4 (fnum=2394, block=4)
+        opu.reset();
+        setupPureSineVoice(opu, 1);
+        writeVoicePitch(opu, 1, 2394, 4); // C4
+        opu.writeReg(0x08, 0x60 | 0);     // Key-on voice 1 (group 0, sub-voice 1)
+        for (auto& s : buf) s = opu.clockSample();
+        double hzC4 = measureFreqHz(buf, Ym3420Opu::kSampleRate);
+        double centsC4 = 1200.0 * std::log2(hzC4 / 261.625565);
+        std::printf("  Measured C4 (odd sub-voice 1) = %.3f Hz (%.2f cents)\n", hzC4, centsC4);
+        check(std::abs(centsC4) < 1.0, "YM3420 odd sub-voice C4 tuning within +/-1.0 cent");
+    }
+
+    // 2. YM3420 all 12 voices independent & simultaneous + 4 SIN_TBL waveforms distinct
+    {
+        Ym3420Opu opu;
+        double rms[4] = {};
+        for (int w = 0; w < 4; ++w) {
+            opu.reset();
+            setupPureSineVoice(opu, 4, uint8_t(w));
+            writeVoicePitch(opu, 4, 4027, 4);
+            opu.writeReg(0x08, 0x18 | 2); // voice 4 = group 2, sub 0
+            double acc = 0.0;
+            for (int i = 0; i < 4096; ++i) {
+                float s = opu.clockSample();
+                acc += double(s) * double(s);
+            }
+            rms[w] = std::sqrt(acc / 4096.0);
+        }
+        std::printf("  SIN_TBL RMS: Sine=%.4f Sin^2=%.4f Half=%.4f Half^2=%.4f\n",
+                    rms[0], rms[1], rms[2], rms[3]);
+        check(rms[0] > rms[1] && rms[1] > 0.01 && rms[2] > rms[3] && rms[3] > 0.01,
+              "YM3420 all 4 SIN_TBL waveforms distinct & active");
+
+        // All 12 voices simultaneously
+        opu.reset();
+        for (int v = 0; v < 12; ++v) {
+            setupPureSineVoice(opu, v);
+            writeVoicePitch(opu, v, uint16_t(2400 + v * 150), 4);
+        }
+        for (int g = 0; g < 6; ++g) {
+            opu.writeReg(0x08, uint8_t(0x78 | g)); // both sub-voices ON
+        }
+        for (int i = 0; i < 200; ++i) (void)opu.clockSample();
+        check(opu.activeVoiceMask() == 0x0FFFu, "YM3420 all 12 voices active simultaneously");
+    }
+
+    // 3. YM3420 Hardware EG-Reverb tail ($68 bit 7)
+    {
+        Ym3420Opu opuNoRev, opuRev;
+        setupPureSineVoice(opuNoRev, 0, 0, false);
+        setupPureSineVoice(opuRev,   0, 0, true);
+        writeVoicePitch(opuNoRev, 0, 4027, 4);
+        writeVoicePitch(opuRev,   0, 4027, 4);
+        opuNoRev.writeReg(0x08, 0x18);
+        opuRev.writeReg(0x08, 0x18);
+        for (int i = 0; i < 4000; ++i) { (void)opuNoRev.clockSample(); (void)opuRev.clockSample(); }
+        // Key-off both
+        opuNoRev.writeReg(0x08, 0x00);
+        opuRev.writeReg(0x08, 0x00);
+        // After 500 ms (~28645 samples), non-reverb RR=8 should be silent, EG-reverb should still ring!
+        float peakNoRev = 0.0f, peakRev = 0.0f;
+        for (int i = 0; i < 28645; ++i) { (void)opuNoRev.clockSample(); (void)opuRev.clockSample(); }
+        for (int i = 0; i < 2000; ++i) {
+            peakNoRev = std::max(peakNoRev, std::abs(opuNoRev.clockSample()));
+            peakRev   = std::max(peakRev,   std::abs(opuRev.clockSample()));
+        }
+        std::printf("  After 500ms release: dryPeak=%.5f egReverbPeak=%.5f\n", peakNoRev, peakRev);
+        check(peakNoRev < 0.002f && peakRev > 0.008f, "YM3420 hardware EG-Reverb ($68 bit 7) sustains tail");
+    }
+
+    // 4. YM3420 Hardware Timer 0 tempo accuracy (BPM 120 => reload 296 => 96 Hz => 48 Hz after /2)
+    {
+        Ym3420Opu opu;
+        opu.writeReg(0x0A, 0x04); // Timer 0 hi=4
+        opu.writeReg(0x0B, 0x28); // Timer 0 lo=40 => (4<<6)|40 = 296
+        opu.writeReg(0x0C, 0x07); // Run + IRQ + Clear
+        int overflows = 0;
+        for (int i = 0; i < 57292; ++i) { // 1.000 second
+            (void)opu.clockSample();
+            if (opu.irqPending()) {
+                ++overflows;
+                opu.writeReg(0x0C, 0x07);
+            }
+        }
+        double bpmMeasured = double(overflows) / 2.0 * 60.0 / 24.0;
+        std::printf("  Timer 0 @ reload=296: %d IRQs/sec => %.2f BPM\n", overflows, bpmMeasured);
+        check(std::abs(bpmMeasured - 120.0) < 0.5, "YM3420 Timer 0 accurate to 120.0 BPM");
+    }
+
+    // 5. YM3419 RYP7 wave ROM decode & stereo playback
+    {
+        std::ifstream f("roms/yamaha_pss680_XE405B00_wave.bin", std::ios::binary | std::ios::ate);
+        if (f.is_open()) {
+            size_t sz = size_t(f.tellg());
+            std::vector<uint8_t> rom(sz);
+            f.seekg(0);
+            f.read(reinterpret_cast<char*>(rom.data()), std::streamsize(sz));
+            Ym3419Ryp7 ryp;
+            check(ryp.loadWaveRom(rom.data(), rom.size()), "YM3419 loads 256 KB XE405B00_wave.bin");
+            check(ryp.wave(0).samples.size() == 1311 && !ryp.wave(0).is8Bit, "Wave 00 (12-bit Bass Drum) exact 1311 frames");
+            check(ryp.wave(1).samples.size() == 3599 &&  ryp.wave(1).is8Bit, "Wave 01 (8-bit Snare) exact 3599 frames");
+            check(ryp.wave(5).samples.size() == 22047 && !ryp.wave(5).is8Bit, "Wave 05 (12-bit Crash) exact 22047 frames");
+
+            // Trigger wave 0 hard-left (pan=0, atten=0) and wave 1 hard-right (pan=7, atten=0)
+            ryp.writeReg(1, (0 << 5) | 0);
+            ryp.writeReg(2, 0);
+            ryp.writeReg(0, 0);
+            float pL = 0.0f, pR = 0.0f;
+            for (int i = 0; i < 1000; ++i) {
+                float l, r;
+                ryp.clockSample(48000.0, l, r);
+                pL = std::max(pL, std::abs(l));
+                pR = std::max(pR, std::abs(r));
+            }
+            check(pL > 0.1f && pR < 0.001f, "YM3419 hard-left pan isolates L channel");
+        } else {
+            std::printf("  [SKIP] roms/yamaha_pss680_XE405B00_wave.bin not in cwd\n");
+        }
+    }
+
+    // 6. StereoChorus unity bypass & stereo decorrelation
+    {
+        StereoChorus ch;
+        ch.prepare(48000.0);
+        ch.setEnabled(false);
+        float l = 0, r = 0;
+        ch.processSample(0.5f, l, r);
+        check(std::abs(l - 0.5f) < 1e-5f && std::abs(r - 0.5f) < 1e-5f, "StereoChorus bypass exact unity");
+
+        ch.setEnabled(true);
+        double diffEnergy = 0.0, sumEnergy = 0.0;
+        for (int i = 0; i < 4800; ++i) {
+            float in = 0.4f * std::sin(2.0f * 3.14159265f * 440.0f * float(i) / 48000.0f);
+            ch.processSample(in, l, r);
+            diffEnergy += double(l - r) * double(l - r);
+            sumEnergy  += double(l + r) * double(l + r);
+        }
+        check(diffEnergy > 1.0 && sumEnergy > 1.0, "StereoChorus produces genuine stereo width");
+    }
+
+    std::printf("=== Chip Verification Result: %s (%d failures) ===\n",
+                gFailures == 0 ? "PASS" : "FAIL", gFailures);
+    return gFailures == 0 ? 0 : 1;
+}
