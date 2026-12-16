@@ -885,6 +885,295 @@ int runFullUiTests() {
                 suite::StandaloneAudioBridge::instance().stopRecordingWav();
                 check(started && recFile.existsAsFile() && recFile.getSize() < 1024,
                       "StandaloneAudioBridge::startRecordingWav deletes existing file before creating stream");
+
+                // Also verify renderPreviewWav() & renderSeqMidiClip() truncate pre-existing oversized files
+                const juce::File prevWav = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                               .getChildFile("OpenAM-PSS680-Preview.wav");
+                std::vector<uint8_t> bigJunk(1024 * 1024, 0xCD);
+                prevWav.replaceWithData(bigJunk.data(), bigJunk.size());
+                const auto wrotePrev = proc.renderPreviewWav();
+                const auto prevSize = wrotePrev.getSize();
+                wrotePrev.deleteFile();
+                check(prevSize > 10000 && prevSize < 600000,
+                      "renderPreviewWav deletes/truncates pre-existing oversized WAV before overwrite");
+
+                const juce::File prevMid = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                               .getChildFile("OpenAM-PSS680-Pattern.mid");
+                prevMid.replaceWithData(junk.data(), junk.size());
+                const auto wroteMid = proc.renderSeqMidiClip();
+                const auto midSize = wroteMid.getSize();
+                wroteMid.deleteFile();
+                check(midSize > 64 && midSize < 4096,
+                      "renderSeqMidiClip deletes/truncates pre-existing oversized MIDI before overwrite");
+            }
+
+            // 11f. Adversarial regressions: stereo-to-mono chorus downmix & 5-ch mono+aux routing,
+            //      PDC latency preservation under lockMasterSection, stale MIDI CC override cleanup on v2/v1/patch load,
+            //      foreign XML rejection, user patch undo/dirty/clamp, and synthetic-ROM hardware mode checks
+            {
+                // Stereo-to-mono chorus downmix accuracy & 5-ch (1 mono main + 2 FM + 2 Drums) routing
+                {
+                    OpenAmPss680Processor pStereo, pMono;
+                    pStereo.setStorageRootForTest(tempRoot);
+                    pMono.setStorageRootForTest(tempRoot);
+                    pStereo.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pStereo.prepareToPlay(48000.0, 512);
+                    pMono.setPlayConfigDetails(0, 1, 48000.0, 512);
+                    pMono.prepareToPlay(48000.0, 512);
+                    pStereo.uiSelectBankAndPatch(0, 0);
+                    pMono.uiSelectBankAndPatch(0, 0);
+                    pStereo.uiSetParamValue(pss680::ParamId::FxChorus, 1.0f);
+                    pMono.uiSetParamValue(pss680::ParamId::FxChorus, 1.0f);
+                    auto extOff = pStereo.getExtendedSettings();
+                    extOff.rt.limiterMode = int(suite::SafetyLimiter::Mode::Off);
+                    pStereo.applyExtendedSettings(extOff);
+                    pMono.applyExtendedSettings(extOff);
+
+                    juce::AudioBuffer<float> stBuf(2, 512), moBuf(1, 512);
+                    juce::MidiBuffer m1, m2;
+                    m1.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(110)), 0);
+                    m2.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(110)), 0);
+                    pStereo.processBlock(stBuf, m1);
+                    pMono.processBlock(moBuf, m2);
+
+                    float maxDownmixErr = 0.0f;
+                    float maxLrDiff = 0.0f;
+                    for (int i = 0; i < 512; ++i) {
+                        const float l = stBuf.getSample(0, i);
+                        const float r = stBuf.getSample(1, i);
+                        const float expectedMono = 0.5f * (l + r);
+                        maxLrDiff = std::max(maxLrDiff, std::abs(l - r));
+                        maxDownmixErr = std::max(maxDownmixErr, std::abs(moBuf.getSample(0, i) - expectedMono));
+                    }
+                    check(maxLrDiff > 1e-3f && maxDownmixErr < 1e-4f,
+                          "Mono main bus downmixes stereo chorus as exact 0.5*(L+R) without dropping R");
+
+                    // 5-channel layout: Bus 0 Mono (ch0) + Bus 1 Stereo FM (ch1..2) + Bus 2 Stereo Drums (ch3..4)
+                    auto lay5 = pMono.getBusesLayout();
+                    lay5.outputBuses.getReference(0) = juce::AudioChannelSet::mono();
+                    lay5.outputBuses.getReference(1) = juce::AudioChannelSet::stereo();
+                    lay5.outputBuses.getReference(2) = juce::AudioChannelSet::stereo();
+                    const bool set5 = pMono.checkBusesLayoutSupported(lay5) && pMono.setBusesLayout(lay5);
+                    juce::AudioBuffer<float> buf5(5, 512);
+                    juce::MidiBuffer m5;
+                    m5.addEvent(juce::MidiMessage::noteOn(1, 64, uint8_t(110)), 0);
+                    pMono.uiPressDrumPad(0, 0.9f);
+                    pMono.processBlock(buf5, m5);
+                    float pkMain = 0.0f, pkFm = 0.0f, pkDr = 0.0f;
+                    for (int i = 0; i < 512; ++i) {
+                        pkMain = std::max(pkMain, std::abs(buf5.getSample(0, i)));
+                        pkFm = std::max(pkFm, std::max(std::abs(buf5.getSample(1, i)), std::abs(buf5.getSample(2, i))));
+                        pkDr = std::max(pkDr, std::max(std::abs(buf5.getSample(3, i)), std::abs(buf5.getSample(4, i))));
+                    }
+                    check(set5 && pkMain > 1e-4f && pkFm > 1e-4f && pkDr > 1e-4f,
+                          "5-ch Mono Main + Stereo FM + Stereo Drums multi-bus layout routes all 3 buses cleanly");
+                }
+
+                // Lookahead PDC latency preserved under lockMasterSection and recalled on cold load
+                {
+                    OpenAmPss680Processor pLa;
+                    pLa.setStorageRootForTest(tempRoot);
+                    pLa.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pLa.prepareToPlay(48000.0, 512);
+                    auto sLa = pLa.getExtendedSettings();
+                    sLa.rt.lockMasterSection = true;
+                    sLa.rt.limiterMode = int(suite::SafetyLimiter::Mode::Lookahead);
+                    pLa.applyExtendedSettings(sLa);
+                    juce::MemoryBlock blobLa;
+                    pLa.getStateInformation(blobLa);
+
+                    // Incoming unlocked SoftClip (0 smp) must not clear locked Lookahead latency (64 smp)
+                    pLa.setStateInformation(stateV2.getData(), int(stateV2.getSize()));
+                    const int latLocked = pLa.getLatencySamples();
+
+                    // Cold instance restores Lookahead latency (64 smp)
+                    OpenAmPss680Processor pColdLa;
+                    pColdLa.setStorageRootForTest(tempRoot);
+                    pColdLa.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pColdLa.prepareToPlay(48000.0, 512);
+                    pColdLa.setStateInformation(blobLa.getData(), int(blobLa.getSize()));
+                    const int latCold = pColdLa.getLatencySamples();
+                    check(latLocked == suite::SafetyLimiter::kLookaheadSamples
+                              && latCold == suite::SafetyLimiter::kLookaheadSamples,
+                          "Lookahead PDC latency (64 smp) preserved under prevLock==true and restored on cold load");
+                }
+
+                // Stale MIDI CC performance overrides cleared before standaloneFm sync on v2, legacy v1, and patch load
+                {
+                    OpenAmPss680Processor pCc;
+                    pCc.setStorageRootForTest(tempRoot);
+                    pCc.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pCc.prepareToPlay(48000.0, 512);
+                    pCc.uiSetParamValue(pss680::ParamId::FxChorus, 0.0f);
+                    pCc.uiSetMasterVolume(0.65f);
+                    juce::MemoryBlock v2Dry;
+                    pCc.getStateInformation(v2Dry);
+                    pCc.copyPatchToClipboard();
+
+                    pCc.midiCc().assignCc("fx_chorus", 74);
+                    pCc.midiCc().assignCc("master_volume", 7);
+                    pCc.midiCc().applyCc(74, 127); // runtime override fx_chorus = 1.0 while APVTS = 0.0
+                    pCc.midiCc().applyCc(7, 10);   // runtime override master_volume ~0.12 while APVTS = 0.65
+
+                    // Legacy v1 restore must clear stale CC overrides (not leave master_volume stuck at 0.12)
+                    pCc.setStateInformation(legMb.getData(), int(legMb.getSize()));
+                    const bool v1CcCleared = std::abs(pCc.midiCc().valueFor("master_volume") - 0.65f) < 0.02f
+                                             && std::abs(pCc.getUiSnapshot().masterVolume - 0.65f) < 0.02f
+                                             && pCc.midiCc().valueFor("fx_chorus") < 0.5f;
+                    check(v1CcCleared, "Legacy v1 setStateInformation clears stale MIDI CC performance overrides");
+
+                    // v2 restore must sync standaloneFm AFTER midiCc_.restoreState so chorus override doesn't leak
+                    pCc.midiCc().assignCc("fx_chorus", 74);
+                    pCc.midiCc().applyCc(74, 127);
+                    pCc.setStateInformation(v2Dry.getData(), int(v2Dry.getSize()));
+                    check(!pCc.getUiSnapshot().panel.stereoChorusHw && pCc.midiCc().valueFor("fx_chorus") < 0.5f,
+                          "v2 setStateInformation clears stale MIDI CC overrides before standaloneFm sync");
+
+                    // Clipboard paste / patch load must clear stale CC overrides on unlocked params
+                    pCc.midiCc().assignCc("fx_chorus", 74);
+                    pCc.midiCc().applyCc(74, 127);
+                    pCc.pastePatchFromClipboard();
+                    check(!pCc.getUiSnapshot().panel.stereoChorusHw && pCc.midiCc().valueFor("fx_chorus") < 0.5f,
+                          "applyPatchStateBlock clears stale MIDI CC performance overrides on unlocked params");
+                }
+
+                // Foreign/unrelated XML root tag must be rejected without mutating state or CC mappings/locks
+                {
+                    OpenAmPss680Processor pFor;
+                    pFor.setStorageRootForTest(tempRoot);
+                    pFor.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pFor.prepareToPlay(48000.0, 512);
+                    pFor.uiSelectBankAndPatch(1, 7);
+                    pFor.midiCc().assignCc("fx_chorus", 74);
+                    pFor.midiCc().setLocked("feedback", true);
+
+                    const juce::File foreignSess = tempRoot.getChildFile("foreign_sess.bin");
+                    std::unique_ptr<juce::AudioProcessorEditor> fEd(pFor.createEditorIfNeeded());
+                    pFor.lastSessionForTesting().enableForTesting(foreignSess);
+
+                    juce::XmlElement foreign("ForeignPluginState");
+                    foreign.setAttribute("foo", 42);
+                    juce::MemoryBlock foreignMb;
+                    juce::AudioProcessor::copyXmlToBinary(foreign, foreignMb);
+                    pFor.setStateInformation(foreignMb.getData(), int(foreignMb.getSize()));
+                    const bool foreignClean = !pFor.lastSessionForTesting().isDirty();
+                    fEd.reset();
+                    check(pFor.activeBankIndex() == 1 && pFor.activePatchIndex() == 7
+                              && pFor.midiCc().assignment("fx_chorus") == 74
+                              && pFor.midiCc().isLocked("feedback") && foreignClean,
+                          "Foreign XML root tag is rejected cleanly without wiping bank/patch/CC/locks or dirtying session");
+                }
+
+                // User .pss680patch load clears dirty flag, pushes Undo point, and clamps OOB bank/patch metadata
+                {
+                    OpenAmPss680Processor pUser;
+                    pUser.setStorageRootForTest(tempRoot);
+                    pUser.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pUser.prepareToPlay(48000.0, 512);
+                    pUser.uiSetParamValue(pss680::ParamId::Op1Ar, 19.0f);
+                    check(pUser.saveCurrentPatchToUserBank("UndoCleanPatch", "user_default", "Lead"),
+                          "Saved UndoCleanPatch for undo/dirty regression");
+                    pUser.uiSetParamValue(pss680::ParamId::Op1Ar, 47.0f);
+                    pUser.pushUndoPoint("before_user_load");
+                    check(pUser.isPatchDirty(), "Editing Op1Ar marks patch dirty before user patch load");
+
+                    suite::PatchRecord rec;
+                    bool found = false;
+                    for (const auto& b : pUser.patchManager().banks()) {
+                        for (const auto& r : b.patches) {
+                            if (r.name == "UndoCleanPatch") { rec = r; found = true; break; }
+                        }
+                    }
+                    check(found && pUser.loadPatchRecord(rec), "loadPatchRecord loads UndoCleanPatch");
+                    const bool cleanAfterLoad = !pUser.isPatchDirty()
+                                                && int(std::lround(pUser.uiGetParamValue(pss680::ParamId::Op1Ar))) == 19;
+                    const bool undoRevertsLoad = pUser.performUndo()
+                                                 && int(std::lround(pUser.uiGetParamValue(pss680::ParamId::Op1Ar))) == 47;
+                    check(cleanAfterLoad && undoRevertsLoad,
+                          "loadPatchRecord (.pss680patch) clears dirty flag and pushes Undo point");
+
+                    // Out-of-range bank/patch metadata in external .pss680patch is safely clamped
+                    juce::ValueTree badPatch("PSS680Patch");
+                    badPatch.addChild(pUser.apvts().copyState(), -1, nullptr);
+                    badPatch.setProperty("bank", 999, nullptr);
+                    badPatch.setProperty("patch", -5, nullptr);
+                    juce::MemoryBlock badMb;
+                    { juce::MemoryOutputStream mos(badMb, false); badPatch.writeToStream(mos); }
+                    const juce::File badFile = tempRoot.getChildFile("oob_meta.pss680patch");
+                    badFile.replaceWithData(badMb.getData(), badMb.getSize());
+                    check(pUser.importPatchFile(badFile)
+                              && pUser.activeBankIndex() >= 0 && pUser.activeBankIndex() < pUser.bankCount()
+                              && pUser.activePatchIndex() >= 0,
+                          "importPatchFile (.pss680patch) clamps out-of-range bank/patch indices safely");
+                }
+
+                // Synthetic 65C02 ROM hardware-mode verification:
+                // 1) applyPatchStateBlock(mb, true) with zero locked FM params queues 0 SysEx bytes (never clobbers Custom Bank)
+                // 2) applyPatchStateBlock(mb, true) with locked FM param differing from patch queues exact 72-byte SysEx frame
+                // 3) Hardware-mode oversized 8192-sample mono block & undersized 1-ch aux-enabled block run safely
+                {
+                    const juce::File synthRomDir = tempRoot.getChildFile("synth_roms");
+                    synthRomDir.createDirectory();
+                    std::vector<uint8_t> prog(pss680::Pss680Board::kProgRomSize, 0xEA); // NOP
+                    // $8000: minimal 65C02 boot stub satisfying bootUntilReady() immediately:
+                    //   LDA #$40; STA $2516; LDA #$09; STA $2587; LDA #$3F; STA $1803; STA $1804; STA $1809; loop: JMP loop
+                    const uint8_t bootCode[] = {
+                        0xA9, 0x40, 0x8D, 0x16, 0x25,
+                        0xA9, 0x09, 0x8D, 0x87, 0x25,
+                        0xA9, 0x3F, 0x8D, 0x03, 0x18, 0x8D, 0x04, 0x18, 0x8D, 0x09, 0x18,
+                        0x4C, 0x15, 0x80
+                    };
+                    std::memcpy(prog.data(), bootCode, sizeof(bootCode));
+                    prog[0x0020] = 0x40; // RTI at $8020
+                    prog[0x7FFC] = 0x00; prog[0x7FFD] = 0x80; // Reset vector -> $8000
+                    prog[0x7FFE] = 0x20; prog[0x7FFF] = 0x80; // IRQ vector   -> $8020
+                    std::vector<uint8_t> wave(0x4000, 0x80);
+                    synthRomDir.getChildFile("pss680_prog.bin").replaceWithData(prog.data(), prog.size());
+                    synthRomDir.getChildFile("pss680_wave.bin").replaceWithData(wave.data(), wave.size());
+
+                    OpenAmPss680Processor pHw;
+                    pHw.setStorageRootForTest(tempRoot);
+                    pHw.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pHw.prepareToPlay(48000.0, 512);
+                    const bool loaded = pHw.loadRomsFromFolderOrZip(synthRomDir);
+                    check(loaded && pHw.getUiSnapshot().romsLoaded, "Synthetic 65C02 test ROM loads hardware mode");
+
+                    // Pump 1 block to flush any initial FIFO state
+                    pumpBlocks(pHw, 1);
+                    pHw.uiSetParamValue(pss680::ParamId::Feedback, 6.0f);
+                    pHw.copyPatchToClipboard();
+                    pumpBlocks(pHw, 1);
+
+                    // Case 1: Paste with zero locked FM params -> must queue 0 SysEx bytes (must NOT clobber custom bank)
+                    pHw.pastePatchFromClipboard();
+                    const size_t txUnlocked = pHw.pendingSysexTxCountForTest();
+                    pumpBlocks(pHw, 1);
+
+                    // Case 2: Lock feedback=1 (differs from clipboard feedback=6) -> paste MUST queue 72-byte SysEx frame
+                    pHw.uiSetParamValue(pss680::ParamId::Feedback, 1.0f);
+                    pumpBlocks(pHw, 1);
+                    pHw.midiCc().setLocked("feedback", true);
+                    pHw.pastePatchFromClipboard();
+                    const size_t txLocked = pHw.pendingSysexTxCountForTest();
+                    pumpBlocks(pHw, 1);
+                    check(txUnlocked == 0 && txLocked == 72,
+                          "HW ROM mode applyPatchStateBlock(preserveLocked=true) queues SysEx ONLY when locked FM param changed");
+
+                    // Case 3: Hardware-mode oversized 8192-sample mono block + enabled aux bus against 1-ch buffer
+                    auto hwLay = pHw.getBusesLayout();
+                    hwLay.outputBuses.getReference(1) = juce::AudioChannelSet::stereo();
+                    if (pHw.checkBusesLayoutSupported(hwLay))
+                        pHw.setBusesLayout(hwLay);
+                    juce::AudioBuffer<float> hwMono(1, 8192);
+                    juce::MidiBuffer hwMidi;
+                    hwMidi.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+                    hwMidi.addEvent(juce::MidiMessage::noteOn(1, 64, uint8_t(100)), 5000);
+                    pHw.processBlock(hwMono, hwMidi);
+                    bool hwFinite = true;
+                    for (int i = 0; i < 8192; ++i)
+                        if (!std::isfinite(hwMono.getSample(0, i))) hwFinite = false;
+                    check(hwFinite, "HW ROM mode renders oversized 8192-sample 1-ch mono buffer with enabled aux bus safely");
+                }
             }
         }
 
