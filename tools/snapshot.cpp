@@ -4,6 +4,7 @@
 #include "emu/Pss680Board.h"
 #include "emu/Pss680Sysex.h"
 #include "suite/MidiOutFramer.h"
+#include "suite/WavDragButton.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -593,7 +594,301 @@ int runFullUiTests() {
             check(!proc.getUiSnapshot().keysDown[24] && postPanic < 0.005f, "Panic immediately silences held notes");
         }
 
-        // 11. PopupMenu open + editor teardown safety (dismissAllActiveMenus() == false afterward)
+        // 11. Suite Backport Regressions: mono multi-bus & oversized mono chunking, lockMasterSection recall,
+        //     locked user-patch/paste vs unblocked Undo/A-B, LastSessionState restore scope, WAV/MIDI overwrite
+        {
+            // 11a. Bounded multi-bus & oversized mono block chunking (128, 2048, and 8192 > 4096 scratch)
+            {
+                OpenAmPss680Processor monoProc;
+                monoProc.setStorageRootForTest(tempRoot);
+                monoProc.setPlayConfigDetails(0, 2, 48000.0, 512);
+                monoProc.prepareToPlay(48000.0, 512);
+                monoProc.uiSelectBankAndPatch(0, 0);
+
+                auto runMonoBlock = [&](int numSamples, const std::vector<std::pair<int, int>>& noteOns) {
+                    juce::AudioBuffer<float> buf(1, numSamples);
+                    juce::MidiBuffer midi;
+                    for (const auto& [offset, note] : noteOns)
+                        midi.addEvent(juce::MidiMessage::noteOn(1, note, uint8_t(110)), offset);
+                    monoProc.processBlock(buf, midi);
+                    bool allFinite = true;
+                    float peakFirst = 0.0f;
+                    float peakSecond = 0.0f;
+                    const float* ch0 = buf.getReadPointer(0);
+                    const int split = numSamples / 2;
+                    for (int i = 0; i < numSamples; ++i) {
+                        if (!std::isfinite(ch0[i]))
+                            allFinite = false;
+                        if (i < split)
+                            peakFirst = std::max(peakFirst, std::abs(ch0[i]));
+                        if (i >= split)
+                            peakSecond = std::max(peakSecond, std::abs(ch0[i]));
+                    }
+                    return std::tuple<bool, float, float>{ allFinite, peakFirst, peakSecond };
+                };
+
+                const auto [finLate, pLateEarly, pLateAfter] = runMonoBlock(8192, { { 5000, 64 } });
+                const auto [fin128, p128a, p128b] = runMonoBlock(128, { { 0, 60 } });
+                const auto [fin2048, p2048a, p2048b] = runMonoBlock(2048, { { 0, 64 } });
+                const auto [fin8192, p8192a, p8192b] = runMonoBlock(8192, { { 0, 60 }, { 5000, 67 } });
+                check(finLate && pLateEarly < 1e-5f && pLateAfter > 1e-4f
+                          && fin128 && (p128a > 1e-4f || p128b > 1e-4f)
+                          && fin2048 && (p2048a > 1e-4f || p2048b > 1e-4f)
+                          && fin8192 && p8192a > 1e-4f && p8192b > 1e-4f,
+                      "1-channel mono buffers (128, 2048, oversized 8192) render finite sample-accurate audio across chunks with zero OOB");
+
+                // Enable aux stereo bus 1 while passing undersized 1-ch buffer -> must not OOB
+                auto buses = monoProc.getBusesLayout();
+                buses.outputBuses.getReference(1) = juce::AudioChannelSet::stereo();
+                if (monoProc.checkBusesLayoutSupported(buses))
+                    monoProc.setBusesLayout(buses);
+                const auto [finAux1ch, pAuxA, pAuxB] = runMonoBlock(512, { { 0, 62 } });
+                check(finAux1ch && (pAuxA > 1e-4f || pAuxB > 1e-4f),
+                      "Enabled aux stereo bus safely bounds against undersized 1-channel buffer");
+            }
+
+            // 11b. lockMasterSection preservation in setStateInformation (v2 & v1) + cold project recall
+            {
+                OpenAmPss680Processor pUnlocked;
+                pUnlocked.setStorageRootForTest(tempRoot);
+                pUnlocked.setPlayConfigDetails(0, 2, 48000.0, 512);
+                pUnlocked.prepareToPlay(48000.0, 512);
+                pUnlocked.uiSetMasterVolume(1.25f);
+                auto sUn = pUnlocked.getExtendedSettings();
+                sUn.rt.lockMasterSection = false;
+                sUn.rt.masterVolumeDb = 3.0f;
+                sUn.rt.limiterMode = int(suite::SafetyLimiter::Mode::Off);
+                sUn.rt.limiterCeilingDb = -0.1f;
+                pUnlocked.applyExtendedSettings(sUn);
+                juce::MemoryBlock blobUnlocked;
+                pUnlocked.getStateInformation(blobUnlocked);
+
+                OpenAmPss680Processor pLocked;
+                pLocked.setStorageRootForTest(tempRoot);
+                pLocked.setPlayConfigDetails(0, 2, 48000.0, 512);
+                pLocked.prepareToPlay(48000.0, 512);
+                pLocked.uiSetMasterVolume(0.42f);
+                auto sLk = pLocked.getExtendedSettings();
+                sLk.rt.lockMasterSection = true;
+                sLk.rt.masterVolumeDb = -6.0f;
+                sLk.rt.limiterMode = int(suite::SafetyLimiter::Mode::Brickwall);
+                sLk.rt.limiterCeilingDb = -1.5f;
+                pLocked.applyExtendedSettings(sLk);
+                juce::MemoryBlock blobLocked;
+                pLocked.getStateInformation(blobLocked);
+
+                // prevLock == true protects master section across incoming v2 blob
+                pLocked.setStateInformation(blobUnlocked.getData(), int(blobUnlocked.getSize()));
+                const auto afterV2 = pLocked.getExtendedSettings().rt;
+                const float volAfterV2 = pLocked.apvts().getRawParameterValue("master_volume")->load();
+                check(afterV2.lockMasterSection
+                          && std::abs(afterV2.masterVolumeDb - (-6.0f)) < 0.05f
+                          && afterV2.limiterMode == int(suite::SafetyLimiter::Mode::Brickwall)
+                          && std::abs(afterV2.limiterCeilingDb - (-1.5f)) < 0.05f
+                          && std::abs(volAfterV2 - 0.42f) < 0.02f,
+                      "lockMasterSection (prevLock==true) preserves masterVolumeDb, limiterMode, ceiling, and APVTS master_volume across v2 recall");
+
+                // prevLock == true also protects master_volume across legacy v1 blob
+                pLocked.setStateInformation(legMb.getData(), int(legMb.getSize()));
+                const float volAfterV1 = pLocked.apvts().getRawParameterValue("master_volume")->load();
+                check(pLocked.getExtendedSettings().rt.lockMasterSection
+                          && std::abs(volAfterV1 - 0.42f) < 0.02f,
+                      "lockMasterSection (prevLock==true) preserves master section across legacy v1 recall");
+
+                // prevLock == false cold project recall restores locked project's master values cleanly
+                OpenAmPss680Processor pCold;
+                pCold.setStorageRootForTest(tempRoot);
+                pCold.setPlayConfigDetails(0, 2, 48000.0, 512);
+                pCold.prepareToPlay(48000.0, 512);
+                pCold.setStateInformation(blobLocked.getData(), int(blobLocked.getSize()));
+                const auto coldRt = pCold.getExtendedSettings().rt;
+                const float coldVol = pCold.apvts().getRawParameterValue("master_volume")->load();
+                check(coldRt.lockMasterSection
+                          && std::abs(coldRt.masterVolumeDb - (-6.0f)) < 0.05f
+                          && coldRt.limiterMode == int(suite::SafetyLimiter::Mode::Brickwall)
+                          && std::abs(coldRt.limiterCeilingDb - (-1.5f)) < 0.05f
+                          && std::abs(coldVol - 0.42f) < 0.02f,
+                      "Cold project recall (prevLock==false) restores saved locked master section without clobbering");
+            }
+
+            // 11c. User patch load, clipboard paste & initPatch preserve locked master + locked params,
+            //      while Undo/Redo/A-B remain unblocked
+            {
+                OpenAmPss680Processor pPatch;
+                pPatch.setStorageRootForTest(tempRoot);
+                pPatch.setPlayConfigDetails(0, 2, 48000.0, 512);
+                pPatch.prepareToPlay(48000.0, 512);
+
+                pPatch.uiSetMasterVolume(1.15f);
+                pPatch.uiSetParamValue(pss680::ParamId::Feedback, 7.0f);
+                pPatch.uiSetParamValue(pss680::ParamId::Op1Ar, 20.0f);
+                pPatch.uiSetParamValue(pss680::ParamId::FxChorus, 1.0f);
+                pPatch.copyPatchToClipboard();
+                check(pPatch.saveCurrentPatchToUserBank("LockTestPatch", "user_default", "Lead"),
+                      "Saved user .pss680patch for lock preservation test");
+
+                pPatch.uiSetMasterVolume(0.35f);
+                pPatch.uiSetParamValue(pss680::ParamId::Feedback, 2.0f);
+                pPatch.uiSetParamValue(pss680::ParamId::Op1Ar, 52.0f);
+                pPatch.uiSetParamValue(pss680::ParamId::FxChorus, 0.0f);
+                auto lk = pPatch.getExtendedSettings();
+                lk.rt.lockMasterSection = true;
+                pPatch.applyExtendedSettings(lk);
+                pPatch.midiCc().setLocked("feedback", true);
+                pPatch.midiCc().setLocked("fx_chorus", true);
+
+                // Clipboard paste preserves locked master + locked params and updates unlocked op1_ar
+                check(pPatch.pastePatchFromClipboard(), "pastePatchFromClipboard succeeds");
+                const float pasteVol = pPatch.apvts().getRawParameterValue("master_volume")->load();
+                const int pasteFbApvts = int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::Feedback)));
+                const int pasteFbPatch = pss680::readPatchParam(pPatch.uiReadActiveVoicePatch(), pss680::ParamId::Feedback);
+                const int pasteCh = int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::FxChorus)));
+                const int pasteAr = int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::Op1Ar)));
+                check(std::abs(pasteVol - 0.35f) < 0.02f && pasteFbApvts == 2 && pasteFbPatch == 2
+                          && pasteCh == 0 && pasteAr == 20,
+                      "pastePatchFromClipboard preserves locked master_volume & locked params (APVTS + VoicePatch)");
+
+                // User patch load (.pss680patch) preserves locked master + locked params and updates unlocked op1_ar
+                pPatch.uiSetParamValue(pss680::ParamId::Op1Ar, 52.0f);
+                suite::PatchRecord userRec;
+                bool foundUserRec = false;
+                for (const auto& b : pPatch.patchManager().banks()) {
+                    if (b.id != "user_default")
+                        continue;
+                    for (const auto& r : b.patches) {
+                        if (r.name == "LockTestPatch") {
+                            userRec = r;
+                            foundUserRec = true;
+                            break;
+                        }
+                    }
+                }
+                check(foundUserRec && pPatch.loadPatchRecord(userRec), "loadPatchRecord loads saved user .pss680patch");
+                const float loadVol = pPatch.apvts().getRawParameterValue("master_volume")->load();
+                const int loadFbApvts = int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::Feedback)));
+                const int loadFbPatch = pss680::readPatchParam(pPatch.uiReadActiveVoicePatch(), pss680::ParamId::Feedback);
+                const int loadCh = int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::FxChorus)));
+                const int loadAr = int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::Op1Ar)));
+                check(std::abs(loadVol - 0.35f) < 0.02f && loadFbApvts == 2 && loadFbPatch == 2
+                          && loadCh == 0 && loadAr == 20,
+                      "loadPatchRecord (.pss680patch) preserves locked master_volume & locked params (APVTS + VoicePatch)");
+
+                // initPatch respects lockMasterSection
+                pPatch.initPatch();
+                check(std::abs(pPatch.apvts().getRawParameterValue("master_volume")->load() - 0.35f) < 0.02f,
+                      "initPatch respects lockMasterSection");
+
+                // Undo/Redo and A/B Compare remain unblocked even while locked
+                pPatch.selectAbSlot(0);
+                pPatch.uiSetMasterVolume(0.35f);
+                pPatch.uiSetParamValue(pss680::ParamId::Feedback, 2.0f);
+                pPatch.copyActiveAbSlot();
+                pPatch.selectAbSlot(1);
+                pPatch.uiSetMasterVolume(0.80f);
+                pPatch.uiSetParamValue(pss680::ParamId::Feedback, 5.0f);
+                pPatch.selectAbSlot(0);
+                const bool ab0Ok = std::abs(pPatch.apvts().getRawParameterValue("master_volume")->load() - 0.35f) < 0.02f
+                                   && int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::Feedback))) == 2;
+                pPatch.selectAbSlot(1);
+                const bool ab1Ok = std::abs(pPatch.apvts().getRawParameterValue("master_volume")->load() - 0.80f) < 0.02f
+                                   && int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::Feedback))) == 5;
+                check(ab0Ok && ab1Ok, "A/B compare remains unblocked on locked master_volume & locked feedback");
+
+                pPatch.pushUndoPoint("locked_before");
+                pPatch.uiSetMasterVolume(0.50f);
+                pPatch.uiSetParamValue(pss680::ParamId::Feedback, 1.0f);
+                pPatch.pushUndoPoint("locked_after");
+                const bool undoRan = pPatch.performUndo();
+                const bool undoOk = undoRan
+                                    && std::abs(pPatch.apvts().getRawParameterValue("master_volume")->load() - 0.80f) < 0.02f
+                                    && int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::Feedback))) == 5;
+                const bool redoRan = pPatch.performRedo();
+                const bool redoOk = redoRan
+                                    && std::abs(pPatch.apvts().getRawParameterValue("master_volume")->load() - 0.50f) < 0.02f
+                                    && int(std::lround(pPatch.uiGetParamValue(pss680::ParamId::Feedback))) == 1;
+                check(undoOk && redoOk, "Undo / Redo remain unblocked on locked master_volume & locked feedback");
+            }
+
+            // 11d. LastSessionState::onExternalStateRestored() runs outside suppressMarkingDirty() on v2 & v1 paths
+            {
+                const juce::File tmpSess = tempRoot.getChildFile("last_session_test.bin");
+                bool dirtyAfterV1 = false;
+                bool dirtyAfterV2 = false;
+                bool flushedOk = false;
+                {
+                    OpenAmPss680Processor pSess;
+                    pSess.setStorageRootForTest(tempRoot);
+                    pSess.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pSess.prepareToPlay(48000.0, 512);
+                    std::unique_ptr<juce::AudioProcessorEditor> sessEd(pSess.createEditorIfNeeded());
+                    check(pSess.getActiveEditor() != nullptr, "Active editor attached for LastSessionState restore test");
+                    pSess.lastSessionForTesting().enableForTesting(tmpSess);
+                    check(!pSess.lastSessionForTesting().isDirty(), "LastSessionState starts clean after enableForTesting");
+
+                    pSess.setStateInformation(legMb.getData(), int(legMb.getSize()));
+                    dirtyAfterV1 = pSess.lastSessionForTesting().isDirty();
+                    pSess.lastSessionForTesting().flushIfDirty();
+
+                    pSess.setStateInformation(stateV2.getData(), int(stateV2.getSize()));
+                    dirtyAfterV2 = pSess.lastSessionForTesting().isDirty();
+                    pSess.lastSessionForTesting().flushIfDirty();
+                    flushedOk = !pSess.lastSessionForTesting().isDirty() && tmpSess.existsAsFile();
+                    sessEd.reset();
+                }
+
+                check(dirtyAfterV1 && dirtyAfterV2 && flushedOk,
+                      "LastSessionState::onExternalStateRestored() marks dirty outside suppressMarkingDirty() on v2 & v1 paths");
+
+                // Restart recall from persisted session file after clean processor shutdown
+                OpenAmPss680Processor pRestart;
+                pRestart.setStorageRootForTest(tempRoot);
+                pRestart.setPlayConfigDetails(0, 2, 48000.0, 512);
+                pRestart.prepareToPlay(48000.0, 512);
+                pRestart.lastSessionForTesting().enableForTesting(tmpSess);
+                check(pRestart.activeBankIndex() == 1 && pRestart.activePatchIndex() == 7,
+                      "LastSessionState restart cleanly recalls persisted bank & patch");
+            }
+
+            // 11e. File overwrite truncation (WavDragButton, MidiDragButton, StandaloneAudioBridge)
+            {
+                juce::AudioBuffer<float> longWav(2, 4096);
+                longWav.clear();
+                juce::AudioBuffer<float> shortWav(2, 256);
+                shortWav.clear();
+                const auto wavFileLong = suite::WavDragButton::writeTempWav("pss680_trunc_test", longWav, 48000.0);
+                const auto szWavLong = wavFileLong.getSize();
+                const auto wavFileShort = suite::WavDragButton::writeTempWav("pss680_trunc_test", shortWav, 48000.0);
+                const auto szWavShort = wavFileShort.getSize();
+                wavFileShort.deleteFile();
+                check(szWavLong > 10000 && szWavShort > 0 && szWavShort < szWavLong / 2,
+                      "WavDragButton::writeTempWav deletes/truncates existing WAV before overwrite");
+
+                juce::MidiMessageSequence longSeq, shortSeq;
+                for (int i = 0; i < 24; ++i) {
+                    longSeq.addEvent(juce::MidiMessage::noteOn(1, 60 + (i % 12), uint8_t(100)), i * 120.0);
+                    longSeq.addEvent(juce::MidiMessage::noteOff(1, 60 + (i % 12)), i * 120.0 + 60.0);
+                }
+                shortSeq.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0.0);
+                shortSeq.addEvent(juce::MidiMessage::noteOff(1, 60), 60.0);
+                const auto midLong = suite::MidiDragButton::writeTempMidi("pss680_trunc_test", longSeq);
+                const auto szMidLong = midLong.getSize();
+                const auto midShort = suite::MidiDragButton::writeTempMidi("pss680_trunc_test", shortSeq);
+                const auto szMidShort = midShort.getSize();
+                midShort.deleteFile();
+                check(szMidLong > szMidShort && szMidShort > 0,
+                      "MidiDragButton::writeTempMidi deletes/truncates existing MIDI before overwrite");
+
+                const juce::File recFile = tempRoot.getChildFile("standalone_rec_trunc.wav");
+                std::vector<uint8_t> junk(32768, 0xAB);
+                recFile.replaceWithData(junk.data(), junk.size());
+                const bool started = suite::StandaloneAudioBridge::instance().startRecordingWav(recFile, 48000.0, 2);
+                suite::StandaloneAudioBridge::instance().stopRecordingWav();
+                check(started && recFile.existsAsFile() && recFile.getSize() < 1024,
+                      "StandaloneAudioBridge::startRecordingWav deletes existing file before creating stream");
+            }
+        }
+
+        // 12. PopupMenu open + editor teardown safety (dismissAllActiveMenus() == false afterward)
         {
             const int modalsBefore = juce::ModalComponentManager::getInstance()->getNumModalComponents();
             const auto volPt = ed->panel().fromLogical(ed->panel().volumeSliderRect().getCentre());

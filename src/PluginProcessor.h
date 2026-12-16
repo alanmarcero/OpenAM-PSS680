@@ -207,6 +207,7 @@ public:
     // Test-only seams (redirect storage away from ~/Documents and test try_to_lock miss cleanly)
     void setStorageRootForTest(const juce::File& tempRoot);
     std::unique_lock<std::mutex> lockBoardForTest() { return std::unique_lock<std::mutex>(boardMutex_); }
+    suite::LastSessionState& lastSessionForTesting() noexcept { return lastSession_; }
     const std::vector<PresetBank>& presetBanks() const noexcept { return presetBanks_; }
 
 private:
@@ -290,13 +291,14 @@ private:
     void setStatusTextLocked(const char* text) noexcept;
     void setPatchDisplayNameLocked(const char* text) noexcept;
     juce::MemoryBlock capturePatchStateBlock();
-    void applyPatchStateBlock(const juce::MemoryBlock& mb);
+    void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
     mutable std::mutex boardMutex_;
     pss680::Pss680Board board_;
     pss680::Pss680StandaloneFmEngine standaloneFm_;
     pss680::VoicePatch pendingPatch_{};
     std::vector<PresetBank> presetBanks_;
+    std::vector<float> monoScratchR_;
     double sampleRate_ = 48000.0;
 
     suite::SpscRing<UiCmd, 512> uiCmdFifo_;
