@@ -80,9 +80,15 @@ public:
 
     // Render stereo audio while executing the real 65C02 firmware + YM3420 + YM3419 + Stereo Chorus
     void renderAudio(float* outL, float* outR, int numSamples);
+    void renderAudioMulti(float* mainL, float* mainR,
+                          float* fmOutL, float* fmOutR,
+                          float* drumOutL, float* drumOutR,
+                          int numSamples);
 
     // ---- Hardware Input Interfaces ----
-    // 1. MIDI IN (feeds YM3420 UART RX @ 31,250 bps -> firmware MIDI parser + SysEx!)
+    // 1. MIDI IN (feeds YM3420 UART RX @ 31,250 bps or Turbo mode -> firmware MIDI parser + SysEx!)
+    void setTurboMidi(bool turbo) { turboMidi_ = turbo; }
+    bool turboMidi() const { return turboMidi_; }
     void sendMidiByte(uint8_t byte);
     void sendMidiMessage(const uint8_t* data, size_t len);
     // Drain any MIDI OUT bytes transmitted by the firmware on UART TX ($0328)
@@ -136,9 +142,11 @@ public:
     std::array<uint8_t, 32> readCustomVoice(int bank0to4) const;
     void sendVoiceSysExToBank(int bank0to4, const std::array<uint8_t, 32>& voice32);
 
-    // 6. NVRAM ($2000..$3FFF, 8 KB battery-backed SRAM) save/restore for DAW state persistence
+    // 6. NVRAM ($2000..$3FFF, 8 KB battery-backed SRAM) & Live Edit-Buffer save/restore
     const std::array<uint8_t, kSramSize>& sram() const { return sram_; }
     void loadSram(const uint8_t* data, size_t size);
+    std::vector<uint8_t> saveLiveEditState() const;
+    bool loadLiveEditState(const uint8_t* data, size_t size);
 
     // 7. Live Hardware Telemetry & Inspection
     PanelState getPanelState() const;
@@ -199,14 +207,20 @@ private:
     std::array<uint8_t, 10> panelMatrix_{};
     std::vector<TimedPulse> activePulses_;
 
-    // MIDI UART ($0320/$0321/$0327/$0328 @ 31,250 bps)
-    std::deque<uint8_t> midiRxFifo_;
-    std::deque<uint8_t> midiTxFifo_;
+    // MIDI UART ($0320/$0321/$0327/$0328 @ 31,250 bps or Turbo) — zero-alloc fixed circular rings
+    static constexpr size_t kMidiRingCap = 16384;
+    std::array<uint8_t, kMidiRingCap> midiRxRing_{};
+    size_t midiRxHead_ = 0;
+    size_t midiRxTail_ = 0;
+    std::array<uint8_t, kMidiRingCap> midiTxRing_{};
+    size_t midiTxHead_ = 0;
+    size_t midiTxTail_ = 0;
     uint8_t uartRxByte_   = 0;
     bool    uartRxReady_  = false;
     uint8_t uartCtrl_     = 0x1A; // $0327 (bit 3 = RX IRQ, bit 2 = TX IRQ)
     int     uartRxTimer_  = 0;    // ~18 FM samples per 31.25kbps byte (320 us)
     int     uartTxTimer_  = 0;
+    bool    turboMidi_    = false;
 
     // Resampling state between YM3420 native 57,291.67 Hz and host sample rate
     double hostSampleRate_ = 48000.0;

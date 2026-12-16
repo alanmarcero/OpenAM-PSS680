@@ -2,15 +2,28 @@
 
 #include "emu/Pss680Board.h"
 #include "emu/Pss680Names.h"
+#include "suite/AbSlots.h"
+#include "suite/ExtendedSettings.h"
+#include "suite/ExtendedSettingsDialog.h"
+#include "suite/LastSessionState.h"
+#include "suite/LockFreeQueue.h"
+#include "suite/MidiCcMapping.h"
+#include "suite/MidiOutFramer.h"
+#include "suite/ParameterUndo.h"
+#include "suite/PatchBankManager.h"
+#include "suite/SafetyLimiter.h"
+#include "suite/StandaloneAudioBridge.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
 
 class OpenAmPss680Processor : public juce::AudioProcessor,
-                              private juce::AudioProcessorValueTreeState::Listener {
+                              private juce::AudioProcessorValueTreeState::Listener,
+                              private juce::Timer {
 public:
     struct UiSnapshot {
         pss680::Pss680Board::PanelState panel{};
@@ -21,7 +34,10 @@ public:
         bool        romsLoaded   = false;
         float       pitchBend    = 0.0f;
         float       masterVolume = 0.90f;
-        int         activeEditBank = 0; // 0..4 (Custom Bank 1..5)
+        float       limiterGrDb  = 0.0f;
+        bool        clipped      = false;
+        float       cpuLoadPct   = 0.0f;
+        int         activeEditBank = 0;
         std::string statusText;
     };
 
@@ -44,7 +60,7 @@ public:
     double getTailLengthSeconds() const override { return 3.0; }
 
     int getNumPrograms() override { return 100; }
-    int getCurrentProgram() override { return currentProgram_.load(); }
+    int getCurrentProgram() override { return currentProgram_.load(std::memory_order_relaxed); }
     void setCurrentProgram(int index) override;
     const juce::String getProgramName(int index) override;
     void changeProgramName(int, const juce::String&) override {}
@@ -52,7 +68,7 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    // ---- Hardware UI Actions (thread-safe, called from GUI / Snapshot tool) ----
+    // ---- Lock-free Hardware UI Actions ----
     void uiSelectVoice(int voice0to99);
     void uiSelectStyle(int style0to99);
     void uiSelectCustomBank(int bank1to5);
@@ -79,34 +95,152 @@ public:
     void uiClearAllKeys();
     void uiReboot(bool clearNvram = false);
     void uiTriggerBulkDump();
+    void uiBeginParamGesture(const juce::String& id);
+    void uiEndParamGesture(const juce::String& id);
 
     // Deep FM Synth / Hidden YM3420 Parameter Editor (via real Yamaha SysEx Format 00!)
     void uiUpdateDeepVoice(const std::array<uint8_t, 32>& voice32, int targetBank0to4 = -1);
     std::array<uint8_t, 32> uiReadActiveVoiceBytes() const;
 
-    // ROM & SysEx File Operations
+    // ROM, SysEx & NVRAM File Operations
     bool loadRomsFromFolderOrZip(const juce::File& fileOrDir);
     bool loadSysexFile(const juce::File& syxFile);
     bool saveCustomBankSysexFile(const juce::File& outFile, int bank0to4);
+    bool exportNvramBackup(const juce::File& file);
+    bool importNvramBackup(const juce::File& file);
     void autoDiscoverRoms();
 
     UiSnapshot getUiSnapshot() const;
+    suite::HardwareRomInfo buildHardwareRomInfo() const;
     juce::AudioProcessorValueTreeState& apvts() { return apvts_; }
 
+    // Shared Suite Layer API
+    MidiCcMapping& midiCc() { return midiCc_; }
+    const suite::ExtendedSettings& getExtendedSettings() const noexcept { return extSettings_; }
+    void applyExtendedSettings(const suite::ExtendedSettings& next);
+    suite::MtsEspClient& mtsClient() noexcept { return mtsEsp_; }
+    suite::PatchBankManager& patchManager() noexcept { return patchManager_; }
+    void rebuildPatchManagerBanks();
+    bool loadPatchRecord(const suite::PatchRecord& rec);
+    bool saveCurrentPatchToUserBank(const juce::String& name, const juce::String& bankId);
+    void revertToSavedPatch();
+    void initPatch();
+    void mutateCurrentPatch(float amount);
+    void copyPatchToClipboard();
+    bool pastePatchFromClipboard();
+    bool importPatchFile(const juce::File& file);
+    bool exportPatchPackZip(const juce::File& destZip);
+    bool createUserPatchBank(const juce::String& name);
+    bool renameUserPatchBank(const juce::String& bankId, const juce::String& newName);
+    bool duplicateUserPatchBank(const juce::String& bankId);
+    bool deleteUserPatchBank(const juce::String& bankId);
+    bool performUndo();
+    bool performRedo();
+    bool canUndo() const;
+    bool canRedo() const;
+    void selectAbSlot(int slot);
+    void copyActiveAbSlot();
+    int abActiveSlot() const noexcept { return abSlots_.activeSlot(); }
+    bool isPatchDirty() const noexcept { return patchDirty_.load(std::memory_order_relaxed); }
+    juce::File renderPreviewWav();
+    juce::File renderSeqMidiClip();
+
+    int savedEditorWidth() const noexcept { return savedEditorW_.load(std::memory_order_relaxed); }
+    int savedEditorHeight() const noexcept { return savedEditorH_.load(std::memory_order_relaxed); }
+    void setSavedEditorSize(int w, int h) noexcept {
+        savedEditorW_.store(w, std::memory_order_relaxed);
+        savedEditorH_.store(h, std::memory_order_relaxed);
+    }
+
 private:
+    struct UiCmd {
+        enum class Type : uint8_t {
+            SelectVoice, SelectStyle, SelectCustomBank, StoreToBank,
+            VoiceMode, StyleMode, KeypadDigit, Effect, DrumPad, DrumSet,
+            StartStop, SynchroStart, IntroFill, FillIn, Demo,
+            AccompMode, OrchMute, SynthBtn, FuncBtn, ValueStep,
+            PitchBend, KeyState, ClearAllKeys, Reboot, BulkDump
+        } type = Type::ClearAllKeys;
+        int i1 = 0;
+        int i2 = 0;
+        float f1 = 0.0f;
+    };
+
+    struct UiSnapshotPod {
+        std::array<uint8_t, 12> dispRegs{};
+        char leftDisplay[8]{};
+        char rightDisplay[8]{};
+        bool voiceModeLed = true;
+        bool styleModeLed = false;
+        bool beatRedLed = false;
+        bool beatGreenLed = false;
+        bool synthDotLed = false;
+        bool synchroLed = false;
+        uint8_t effectLeds = 0;
+        uint8_t bankLeds = 0;
+        uint8_t seqLeds = 0;
+        bool stereoChorusHw = false;
+        uint8_t currentVoice = 0;
+        uint8_t currentStyle = 0;
+        uint8_t currentTempo = 120;
+        uint8_t currentSynthParam = 9;
+        uint8_t drumPadSet = 0;
+        bool rhythmPlaying = false;
+        bool demoPlaying = false;
+        bool voiceSelectMode = true;
+        uint8_t pitchBendAdc = 0x40;
+        uint16_t activeFmVoices = 0;
+        std::array<float, 12> fmVoiceLevels{};
+        uint8_t activeDrumChans = 0;
+        uint32_t recentDrumWaves = 0;
+        float peakL = 0.0f;
+        float peakR = 0.0f;
+        std::array<uint8_t, 32> activeVoiceBytes{};
+        std::array<float, 128> scopeL{};
+        std::array<float, 128> scopeR{};
+        std::array<bool, 61> keysDown{};
+        std::array<float, 8> padGlow{};
+        bool romsLoaded = false;
+        float pitchBend = 0.0f;
+        float masterVolume = 0.90f;
+        float limiterGrDb = 0.0f;
+        bool clipped = false;
+        float cpuLoadPct = 0.0f;
+        int activeEditBank = 0;
+        char statusText[160]{};
+    };
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     void parameterChanged(const juce::String& parameterID, float newValue) override;
+    void timerCallback() override;
     bool tryLoadRomsFromZip(const juce::File& zipFile);
-    void flushMidiOut(juce::MidiBuffer& outMidi);
+    void enqueueCmd(const UiCmd& cmd) noexcept;
+    void drainUiCommandsLocked();
+    void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
+    void flushMidiOutLocked(juce::MidiBuffer& outMidi);
+    void publishSnapshotLocked();
+    void setStatusTextLocked(const char* text) noexcept;
+    juce::MemoryBlock capturePatchStateBlock();
+    void applyPatchStateBlock(const juce::MemoryBlock& mb);
 
     mutable std::mutex boardMutex_;
     pss680::Pss680Board board_;
     double sampleRate_ = 48000.0;
 
+    suite::SpscRing<UiCmd, 256> uiCmdFifo_;
+    suite::SpscRing<uint8_t, 4096> sysexTxFifo_;
+    mutable suite::TripleBuffer<UiSnapshotPod> snapPodBuf_;
+
     std::atomic<int> currentProgram_{ 0 };
     std::atomic<float> masterVolume_{ 0.90f };
     float pitchBendUi_ = 0.0f;
     int   activeEditBank_ = 0;
+    bool  hostWasPlaying_ = false;
+    double midiClockPhase_ = 0.0;
+    float lastCpuPct_ = 0.0f;
+    std::atomic<bool> patchDirty_{ false };
+    std::atomic<int> savedEditorW_{ 0 };
+    std::atomic<int> savedEditorH_{ 0 };
 
     std::array<bool, 61>  uiKeysDown_{};
     std::array<bool, 61>  midiKeysDown_{};
@@ -115,13 +249,25 @@ private:
     std::array<float, 128> scopeR_{};
     int scopeWriteIdx_ = 0;
 
-    // MIDI OUT byte parser buffer for reconstructing JUCE MidiMessages (incl. SysEx)
-    std::vector<uint8_t> midiOutParseBuf_;
-    bool midiOutInSysEx_ = false;
-    uint8_t midiOutRunningStatus_ = 0;
+    char statusTextBuf_[160]{};
+    juce::String loadedRomPath_;
+    std::string loadedRomSha256_;
+    uint32_t loadedRomCrc32_ = 0;
 
-    std::string statusText_ = "Searching for Yamaha PSS-680 ROMs...";
     juce::AudioProcessorValueTreeState apvts_;
+    MidiCcMapping midiCc_{ apvts_ };
+    suite::StateUndoManager undo_;
+    suite::AbCompareSlots abSlots_;
+    suite::ExtendedSettings extSettings_;
+    mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
+    suite::MtsEspClient mtsEsp_;
+    suite::SafetyLimiter safetyLimiter_;
+    suite::MidiOutFramer<> midiOutFramer_;
+    suite::PatchBankManager patchManager_{ "OpenAM-PSS680" };
+    juce::File userBanksRoot_;
+    juce::MemoryBlock lastSavedBlock_;
+    juce::MemoryBlock clipboardBlock_;
+    suite::LastSessionState lastSession_{ *this, "OpenAM-PSS680" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAmPss680Processor)
 };
