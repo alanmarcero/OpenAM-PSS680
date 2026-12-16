@@ -558,7 +558,7 @@ void OpenAmPss680Processor::autoDiscoverRoms() {
 void OpenAmPss680Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     std::lock_guard<std::mutex> lock(boardMutex_);
     sampleRate_ = (sampleRate > 8000.0) ? sampleRate : 48000.0;
-    monoScratchR_.assign(static_cast<size_t>(std::max(4096, samplesPerBlock)), 0.0f);
+    monoScratchR_.assign(static_cast<size_t>(std::clamp(samplesPerBlock, 4096, 65536)), 0.0f);
     board_.prepare(sampleRate_);
     standaloneFm_.prepare(sampleRate_);
     safetyLimiter_.prepare(sampleRate_);
@@ -874,7 +874,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 
     float* fmL = nullptr;
     float* fmR = nullptr;
-    int chOff = bus0Ch;
+    int chOff = std::max(mainCh, bus0Ch);
     const int bus1Ch = (getBusCount(false) > 1) ? getChannelCountOfBus(false, 1) : 0;
     if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled() && bus1Ch >= 2 && chOff + 2 <= totalBufCh) {
         fmL = buffer.getWritePointer(chOff);
@@ -1251,11 +1251,13 @@ void OpenAmPss680Processor::getStateInformation(juce::MemoryBlock& destData) {
     std::vector<uint8_t> liveEdit;
     std::array<uint8_t, pss680::Pss680Board::kSramSize> sram{};
     pss680::VoicePatch activeVp{};
+    suite::ExtendedSettings extCopy;
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         sram = board_.sram();
         liveEdit = board_.saveLiveEditState();
         activeVp = standaloneFm_.activePatch();
+        extCopy = extSettings_;
         root.setProperty("romPath", loadedRomPath_, nullptr);
         root.setProperty("program", currentProgram_.load(std::memory_order_relaxed), nullptr);
         root.setProperty("activeBank", activeBankIdx_.load(std::memory_order_relaxed), nullptr);
@@ -1273,7 +1275,7 @@ void OpenAmPss680Processor::getStateInformation(juce::MemoryBlock& destData) {
     midiCc_.writeState(root);
     if (auto abXml = abSlots_.toXml())
         root.addChild(juce::ValueTree::fromXml(*abXml), -1, nullptr);
-    if (auto extXml = extSettings_.toXml())
+    if (auto extXml = extCopy.toXml())
         root.addChild(juce::ValueTree::fromXml(*extXml), -1, nullptr);
 
     if (auto xml = root.createXml())
@@ -1289,10 +1291,12 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
     juce::ValueTree root = juce::ValueTree::fromXml(*xml);
     if (!root.isValid())
         return;
+    const bool isLegacyV1 = xml->hasTagName(apvts_.state.getType());
+    if (!isLegacyV1 && !xml->hasTagName("OpenPSS680State"))
+        return;
 
     {
         auto suppress = lastSession_.suppressMarkingDirty();
-        const bool isLegacyV1 = xml->hasTagName(apvts_.state.getType());
 
         bool prevLock = false;
         float prevMasterDb = 0.0f;
@@ -1393,6 +1397,10 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                 standaloneFm_.setVoicePatch(presetBanks_[0].presets[size_t(savedProg)].patch, true);
                 pendingPatch_ = presetBanks_[0].presets[size_t(savedProg)].patch;
             }
+            if (!isLegacyV1)
+                midiCc_.restoreState(root);
+            if (isLegacyV1)
+                midiCc_.clearPerformance();
             syncStandaloneParamsFromApvtsLocked();
             masterVolume_.store(apvts_.getRawParameterValue("master_volume")->load(), std::memory_order_relaxed);
 
@@ -1401,7 +1409,6 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                 board_.selectVoiceNumber(savedProg);
 
             if (!isLegacyV1) {
-                midiCc_.restoreState(root);
                 if (auto abTree = root.getChildWithName("OpenAMAbCompare"); abTree.isValid()) {
                     if (auto abXml = abTree.createXml())
                         abSlots_.fromXml(abXml.get());
@@ -1913,13 +1920,23 @@ suite::HardwareRomInfo OpenAmPss680Processor::buildHardwareRomInfo() const {
     return info;
 }
 
+suite::ExtendedSettings OpenAmPss680Processor::getExtendedSettings() const {
+    std::lock_guard<std::mutex> lock(boardMutex_);
+    return extSettings_;
+}
+
 void OpenAmPss680Processor::applyExtendedSettings(const suite::ExtendedSettings& next) {
-    extSettings_ = next;
-    rtSettings_.publish(extSettings_.rt);
-    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(extSettings_.rt.limiterMode));
-    safetyLimiter_.setCeilingDb(extSettings_.rt.limiterCeilingDb);
-    safetyLimiter_.setMasterVolumeDb(extSettings_.rt.masterVolumeDb);
-    setLatencySamples(safetyLimiter_.latencySamples());
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        extSettings_ = next;
+        rtSettings_.publish(extSettings_.rt);
+    }
+    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(next.rt.limiterMode));
+    safetyLimiter_.setCeilingDb(next.rt.limiterCeilingDb);
+    safetyLimiter_.setMasterVolumeDb(next.rt.masterVolumeDb);
+    const int newLatency = safetyLimiter_.latencySamples();
+    if (newLatency != getLatencySamples())
+        setLatencySamples(newLatency);
     lastSession_.markDirty();
 }
 
@@ -2032,6 +2049,9 @@ bool OpenAmPss680Processor::loadPatchRecord(const suite::PatchRecord& rec) {
     if (!rec.sourceFile.loadFileAsData(mb) || mb.getSize() == 0)
         return false;
     applyPatchStateBlock(mb, true);
+    patchDirty_.store(false, std::memory_order_relaxed);
+    lastSession_.markDirty();
+    pushUndoPoint("preset");
     patchManager_.recordRecent(rec.uri);
     return true;
 }
@@ -2068,13 +2088,16 @@ bool OpenAmPss680Processor::saveCurrentPatchToUserBank(const juce::String& name,
 }
 
 void OpenAmPss680Processor::revertToSavedPatch() {
-    if (lastSavedBlock_.getSize() > 0)
-        applyPatchStateBlock(lastSavedBlock_);
+    if (lastSavedBlock_.getSize() == 0)
+        return;
+    applyPatchStateBlock(lastSavedBlock_);
+    patchDirty_.store(false, std::memory_order_relaxed);
+    lastSession_.markDirty();
 }
 
 void OpenAmPss680Processor::initPatch() {
     uiSelectBankAndPatch(0, 0);
-    if (!extSettings_.rt.lockMasterSection && !midiCc_.isLocked("master_volume"))
+    if (!getExtendedSettings().rt.lockMasterSection && !midiCc_.isLocked("master_volume"))
         setParamSynced(apvts_, "master_volume", 0.90f);
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
@@ -2123,6 +2146,8 @@ bool OpenAmPss680Processor::importPatchFile(const juce::File& file) {
         juce::MemoryBlock mb;
         if (file.loadFileAsData(mb) && mb.getSize() > 0) {
             applyPatchStateBlock(mb, true);
+            lastSession_.markDirty();
+            pushUndoPoint("import");
             return true;
         }
     }
@@ -2251,26 +2276,30 @@ void OpenAmPss680Processor::applyPatchStateBlock(const juce::MemoryBlock& mb, bo
     syncingParams_.store(false, std::memory_order_relaxed);
 
     std::lock_guard<std::mutex> lock(boardMutex_);
+    midiCc_.clearPerformance();
     if (const auto* lb = t.getProperty("live").getBinaryData(); lb != nullptr && lb->getSize() > 0)
         board_.loadLiveEditState(static_cast<const uint8_t*>(lb->getData()), lb->getSize());
     if (const auto* vp = t.getProperty("vp33").getBinaryData(); vp != nullptr && vp->getSize() == 33) {
         pss680::VoicePatch restored;
         std::memcpy(restored.bytes.data(), vp->getData(), 33);
+        const pss680::VoicePatch beforeLock = restored;
         if (preserveLocked)
             restored = applyLockedParamsToPatch(restored);
         standaloneFm_.setVoicePatch(restored, false);
         pendingPatch_ = restored;
-        if (preserveLocked && board_.isLoaded()) {
+        if (preserveLocked && board_.isLoaded() && restored.bytes != beforeLock.bytes) {
             const int bank = std::clamp(activeEditBank_.load(std::memory_order_relaxed), 0, 4);
             const auto syx = pss680::Pss680Board::buildVoiceSysEx(bank, restored.voice32());
             for (uint8_t b : syx)
                 (void)sysexTxFifo_.push(b);
+            board_.selectCustomVoiceBank(bank + 1);
         }
     }
     if (t.hasProperty("bank"))
-        activeBankIdx_.store(int(t.getProperty("bank")), std::memory_order_relaxed);
+        activeBankIdx_.store(std::clamp(int(t.getProperty("bank")), 0, std::max(0, bankCount() - 1)),
+                             std::memory_order_relaxed);
     if (t.hasProperty("patch"))
-        activePatchIdx_.store(int(t.getProperty("patch")), std::memory_order_relaxed);
+        activePatchIdx_.store(std::max(0, int(t.getProperty("patch"))), std::memory_order_relaxed);
     if (t.hasProperty("name"))
         setPatchDisplayNameLocked(t.getProperty("name").toString().toRawUTF8());
     syncStandaloneParamsFromApvtsLocked();

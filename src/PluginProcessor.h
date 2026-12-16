@@ -163,7 +163,7 @@ public:
 
     // Shared Suite Layer API
     MidiCcMapping& midiCc() { return midiCc_; }
-    const suite::ExtendedSettings& getExtendedSettings() const noexcept { return extSettings_; }
+    suite::ExtendedSettings getExtendedSettings() const;
     void applyExtendedSettings(const suite::ExtendedSettings& next);
     suite::MtsEspClient& mtsClient() noexcept { return mtsEsp_; }
     suite::PatchBankManager& patchManager() noexcept { return patchManager_; }
@@ -208,6 +208,7 @@ public:
     void setStorageRootForTest(const juce::File& tempRoot);
     std::unique_lock<std::mutex> lockBoardForTest() { return std::unique_lock<std::mutex>(boardMutex_); }
     suite::LastSessionState& lastSessionForTesting() noexcept { return lastSession_; }
+    size_t pendingSysexTxCountForTest() const noexcept { return sysexTxFifo_.sizeApprox(); }
     const std::vector<PresetBank>& presetBanks() const noexcept { return presetBanks_; }
 
 private:
