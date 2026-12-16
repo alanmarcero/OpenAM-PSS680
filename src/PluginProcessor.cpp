@@ -98,6 +98,7 @@ OpenAmPss680Processor::OpenAmPss680Processor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)
                          .withOutput("FM Synth Out", juce::AudioChannelSet::stereo(), false)
                          .withOutput("RYP7 Drums Out", juce::AudioChannelSet::stereo(), false)),
+      monoScratchR_(4096, 0.0f),
       apvts_(*this, nullptr, "PSS680_STATE", createParameterLayout()) {
     (void)suite::StandaloneAudioBridge::instance();
     heldMidiMappedPitch_.fill(-1);
@@ -554,9 +555,10 @@ void OpenAmPss680Processor::autoDiscoverRoms() {
     publishSnapshotLocked();
 }
 
-void OpenAmPss680Processor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/) {
+void OpenAmPss680Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     std::lock_guard<std::mutex> lock(boardMutex_);
     sampleRate_ = (sampleRate > 8000.0) ? sampleRate : 48000.0;
+    monoScratchR_.assign(static_cast<size_t>(std::max(4096, samplesPerBlock)), 0.0f);
     board_.prepare(sampleRate_);
     standaloneFm_.prepare(sampleRate_);
     safetyLimiter_.prepare(sampleRate_);
@@ -862,41 +864,64 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         emitMidiClockIfNeededLocked(numSamples, hostBpm, hostPlaying);
     }
 
-    auto mainBuf = getBusBuffer(buffer, false, 0);
-    float* outL = mainBuf.getWritePointer(0);
-    float* outR = mainBuf.getNumChannels() > 1 ? mainBuf.getWritePointer(1) : nullptr;
+    // Bounds-check bus pointers directly against buffer.getNumChannels() so 1-ch buffers never read OOB.
+    const int totalBufCh = buffer.getNumChannels();
+    const int bus0Ch = getChannelCountOfBus(false, 0);
+    const int mainCh = std::min(totalBufCh, std::max(1, bus0Ch));
+    const bool isMonoMain = (mainCh < 2);
+    float* outL = buffer.getWritePointer(0);
+    float* outR = isMonoMain ? nullptr : buffer.getWritePointer(1);
 
     float* fmL = nullptr;
     float* fmR = nullptr;
-    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled()) {
-        auto fmBus = getBusBuffer(buffer, false, 1);
-        if (fmBus.getNumChannels() >= 2) {
-            fmL = fmBus.getWritePointer(0);
-            fmR = fmBus.getWritePointer(1);
-        }
+    int chOff = bus0Ch;
+    const int bus1Ch = (getBusCount(false) > 1) ? getChannelCountOfBus(false, 1) : 0;
+    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled() && bus1Ch >= 2 && chOff + 2 <= totalBufCh) {
+        fmL = buffer.getWritePointer(chOff);
+        fmR = buffer.getWritePointer(chOff + 1);
     }
+    chOff += bus1Ch;
     float* drL = nullptr;
     float* drR = nullptr;
-    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled()) {
-        auto drBus = getBusBuffer(buffer, false, 2);
-        if (drBus.getNumChannels() >= 2) {
-            drL = drBus.getWritePointer(0);
-            drR = drBus.getWritePointer(1);
-        }
+    const int bus2Ch = (getBusCount(false) > 2) ? getChannelCountOfBus(false, 2) : 0;
+    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled() && bus2Ch >= 2 && chOff + 2 <= totalBufCh) {
+        drL = buffer.getWritePointer(chOff);
+        drR = buffer.getWritePointer(chOff + 1);
     }
 
-    auto renderSegment = [&](int start, int len) {
-        if (len <= 0)
-            return;
+    auto renderRaw = [&](int start, int len, float* rPtr) {
         if (useHardwareRoms) {
-            board_.renderAudioMulti(outL + start, outR ? outR + start : nullptr,
+            board_.renderAudioMulti(outL + start, rPtr,
                                     fmL ? fmL + start : nullptr, fmR ? fmR + start : nullptr,
                                     drL ? drL + start : nullptr, drR ? drR + start : nullptr, len);
             return;
         }
-        standaloneFm_.renderAudioMulti(outL + start, outR ? outR + start : nullptr,
+        standaloneFm_.renderAudioMulti(outL + start, rPtr,
                                        fmL ? fmL + start : nullptr, fmR ? fmR + start : nullptr,
                                        drL ? drL + start : nullptr, drR ? drR + start : nullptr, len);
+    };
+
+    auto renderSegment = [&](int start, int len) {
+        if (len <= 0)
+            return;
+        if (!isMonoMain) {
+            renderRaw(start, len, outR + start);
+            return;
+        }
+        const int scratchCap = static_cast<int>(monoScratchR_.size());
+        if (scratchCap <= 0) {
+            renderRaw(start, len, nullptr);
+            return;
+        }
+        int done = 0;
+        while (done < len) {
+            const int chunk = std::min(len - done, scratchCap);
+            float* scratchR = monoScratchR_.data();
+            renderRaw(start + done, chunk, scratchR);
+            for (int i = 0; i < chunk; ++i)
+                outL[start + done + i] = 0.5f * (outL[start + done + i] + scratchR[i]);
+            done += chunk;
+        }
     };
 
     auto handleMidi = [&](const juce::MidiMessage& msg) {
@@ -1261,13 +1286,27 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
     auto xml = getXmlFromBinary(data, sizeInBytes);
     if (!xml)
         return;
+    juce::ValueTree root = juce::ValueTree::fromXml(*xml);
+    if (!root.isValid())
+        return;
 
     {
         auto suppress = lastSession_.suppressMarkingDirty();
         const bool isLegacyV1 = xml->hasTagName(apvts_.state.getType());
-        juce::ValueTree root = juce::ValueTree::fromXml(*xml);
-        if (!root.isValid())
-            return;
+
+        bool prevLock = false;
+        float prevMasterDb = 0.0f;
+        int prevLimiterMode = 1;
+        float prevCeilingDb = -0.3f;
+        {
+            std::lock_guard<std::mutex> lock(boardMutex_);
+            prevLock = extSettings_.rt.lockMasterSection;
+            prevMasterDb = extSettings_.rt.masterVolumeDb;
+            prevLimiterMode = extSettings_.rt.limiterMode;
+            prevCeilingDb = extSettings_.rt.limiterCeilingDb;
+        }
+        auto* masterVolParam = apvts_.getParameter("master_volume");
+        const float prevMasterVolNorm = masterVolParam != nullptr ? masterVolParam->getValue() : 0.6f;
 
         syncingParams_.store(true, std::memory_order_relaxed);
         if (isLegacyV1) {
@@ -1286,6 +1325,8 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                     p->setValue(p->convertTo0to1(raw->load()));
             }
         }
+        if (prevLock && masterVolParam != nullptr)
+            masterVolParam->setValueNotifyingHost(prevMasterVolNorm);
         syncingParams_.store(false, std::memory_order_relaxed);
 
         const juce::String savedRom = root.getProperty("romPath").toString();
@@ -1306,6 +1347,11 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                                                  : root.getProperty("tc5565_nvram_b64").toString();
         const juce::String liveB64 = root.getProperty("liveEditB64").toString();
         const juce::String vpB64 = root.getProperty("activeVoice33B64").toString();
+
+        bool extRestored = false;
+        int restoredLimMode = prevLimiterMode;
+        float restoredLimCeil = prevCeilingDb;
+        float restoredMasterDb = prevMasterDb;
 
         {
             std::lock_guard<std::mutex> lock(boardMutex_);
@@ -1364,8 +1410,18 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                     if (auto extXml = extTree.createXml()) {
                         suite::ExtendedSettings restored;
                         restored.fromXml(extXml.get());
+                        if (prevLock) {
+                            restored.rt.lockMasterSection = true;
+                            restored.rt.masterVolumeDb = prevMasterDb;
+                            restored.rt.limiterMode = prevLimiterMode;
+                            restored.rt.limiterCeilingDb = prevCeilingDb;
+                        }
                         extSettings_ = restored;
                         rtSettings_.publish(extSettings_.rt);
+                        restoredLimMode = extSettings_.rt.limiterMode;
+                        restoredLimCeil = extSettings_.rt.limiterCeilingDb;
+                        restoredMasterDb = extSettings_.rt.masterVolumeDb;
+                        extRestored = true;
                     }
                 }
                 if (root.hasProperty("patchDisplayName"))
@@ -1378,6 +1434,15 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                     savedEditorExpanded_.store(bool(root.getProperty("editorExpanded")), std::memory_order_relaxed);
             }
             publishSnapshotLocked();
+        }
+
+        if (extRestored) {
+            safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(restoredLimMode));
+            safetyLimiter_.setCeilingDb(restoredLimCeil);
+            safetyLimiter_.setMasterVolumeDb(restoredMasterDb);
+            const int newLatency = safetyLimiter_.latencySamples();
+            if (newLatency != getLatencySamples())
+                setLatencySamples(newLatency);
         }
     }
 
@@ -1966,7 +2031,7 @@ bool OpenAmPss680Processor::loadPatchRecord(const suite::PatchRecord& rec) {
     juce::MemoryBlock mb;
     if (!rec.sourceFile.loadFileAsData(mb) || mb.getSize() == 0)
         return false;
-    applyPatchStateBlock(mb);
+    applyPatchStateBlock(mb, true);
     patchManager_.recordRecent(rec.uri);
     return true;
 }
@@ -2009,7 +2074,8 @@ void OpenAmPss680Processor::revertToSavedPatch() {
 
 void OpenAmPss680Processor::initPatch() {
     uiSelectBankAndPatch(0, 0);
-    setParamSynced(apvts_, "master_volume", 0.90f);
+    if (!extSettings_.rt.lockMasterSection && !midiCc_.isLocked("master_volume"))
+        setParamSynced(apvts_, "master_volume", 0.90f);
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
 }
@@ -2032,7 +2098,9 @@ void OpenAmPss680Processor::copyPatchToClipboard() { clipboardBlock_ = capturePa
 bool OpenAmPss680Processor::pastePatchFromClipboard() {
     if (clipboardBlock_.getSize() == 0)
         return false;
-    applyPatchStateBlock(clipboardBlock_);
+    applyPatchStateBlock(clipboardBlock_, true);
+    patchDirty_.store(true, std::memory_order_relaxed);
+    lastSession_.markDirty();
     pushUndoPoint("paste");
     return true;
 }
@@ -2054,7 +2122,7 @@ bool OpenAmPss680Processor::importPatchFile(const juce::File& file) {
     if (kind == pss680::DroppedFileKind::PatchState) {
         juce::MemoryBlock mb;
         if (file.loadFileAsData(mb) && mb.getSize() > 0) {
-            applyPatchStateBlock(mb);
+            applyPatchStateBlock(mb, true);
             return true;
         }
     }
@@ -2146,15 +2214,40 @@ juce::MemoryBlock OpenAmPss680Processor::capturePatchStateBlock() {
     return mb;
 }
 
-void OpenAmPss680Processor::applyPatchStateBlock(const juce::MemoryBlock& mb) {
+void OpenAmPss680Processor::applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked) {
     if (mb.getSize() == 0)
         return;
     auto t = juce::ValueTree::readFromData(mb.getData(), mb.getSize());
     if (!t.isValid())
         return;
+
+    std::vector<std::pair<juce::RangedAudioParameter*, float>> preserved;
+    if (preserveLocked) {
+        bool lockMaster = false;
+        {
+            std::lock_guard<std::mutex> lock(boardMutex_);
+            lockMaster = extSettings_.rt.lockMasterSection;
+        }
+        for (auto* p : getParameters()) {
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p)) {
+                const auto id = ranged->getParameterID();
+                if (midiCc_.isLocked(id) || (lockMaster && id == "master_volume"))
+                    preserved.emplace_back(ranged, ranged->getValue());
+            }
+        }
+    }
+
     syncingParams_.store(true, std::memory_order_relaxed);
     if (auto paramsTree = t.getChildWithName(apvts_.state.getType()); paramsTree.isValid())
         apvts_.replaceState(paramsTree.createCopy());
+    for (const auto& sp : pss680::kParamSpecs) {
+        if (auto* p = apvts_.getParameter(sp.apvtsId)) {
+            if (auto* raw = apvts_.getRawParameterValue(sp.apvtsId))
+                p->setValue(p->convertTo0to1(raw->load()));
+        }
+    }
+    for (const auto& [ranged, val] : preserved)
+        ranged->setValueNotifyingHost(val);
     syncingParams_.store(false, std::memory_order_relaxed);
 
     std::lock_guard<std::mutex> lock(boardMutex_);
@@ -2163,8 +2256,16 @@ void OpenAmPss680Processor::applyPatchStateBlock(const juce::MemoryBlock& mb) {
     if (const auto* vp = t.getProperty("vp33").getBinaryData(); vp != nullptr && vp->getSize() == 33) {
         pss680::VoicePatch restored;
         std::memcpy(restored.bytes.data(), vp->getData(), 33);
+        if (preserveLocked)
+            restored = applyLockedParamsToPatch(restored);
         standaloneFm_.setVoicePatch(restored, false);
         pendingPatch_ = restored;
+        if (preserveLocked && board_.isLoaded()) {
+            const int bank = std::clamp(activeEditBank_.load(std::memory_order_relaxed), 0, 4);
+            const auto syx = pss680::Pss680Board::buildVoiceSysEx(bank, restored.voice32());
+            for (uint8_t b : syx)
+                (void)sysexTxFifo_.push(b);
+        }
     }
     if (t.hasProperty("bank"))
         activeBankIdx_.store(int(t.getProperty("bank")), std::memory_order_relaxed);
@@ -2173,6 +2274,8 @@ void OpenAmPss680Processor::applyPatchStateBlock(const juce::MemoryBlock& mb) {
     if (t.hasProperty("name"))
         setPatchDisplayNameLocked(t.getProperty("name").toString().toRawUTF8());
     syncStandaloneParamsFromApvtsLocked();
+    if (auto* mv = apvts_.getRawParameterValue("master_volume"))
+        masterVolume_.store(mv->load(), std::memory_order_relaxed);
     publishSnapshotLocked();
 }
 
@@ -2241,7 +2344,8 @@ juce::File OpenAmPss680Processor::renderPreviewWav() {
 
     const juce::File dst = juce::File::getSpecialLocation(juce::File::tempDirectory)
                                .getChildFile("OpenAM-PSS680-Preview.wav");
-    dst.deleteFile();
+    if (dst.existsAsFile())
+        dst.deleteFile();
     juce::WavAudioFormat wav;
     if (std::unique_ptr<juce::OutputStream> os = dst.createOutputStream()) {
         auto opts = juce::AudioFormatWriterOptions().withSampleRate(sr).withNumChannels(2).withBitsPerSample(24);
@@ -2290,7 +2394,8 @@ juce::File OpenAmPss680Processor::renderSeqMidiClip() {
     mf.addTrack(seq);
     const juce::File dst = juce::File::getSpecialLocation(juce::File::tempDirectory)
                                .getChildFile("OpenAM-PSS680-Pattern.mid");
-    dst.deleteFile();
+    if (dst.existsAsFile())
+        dst.deleteFile();
     if (auto os = dst.createOutputStream())
         mf.writeTo(*os);
     return dst;
