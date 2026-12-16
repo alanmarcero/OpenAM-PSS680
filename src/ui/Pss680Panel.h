@@ -1,6 +1,9 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "suite/WavDragButton.h"
+#include "ui/Pss680EditorDeck.h"
+#include "ui/Pss680Look.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 #include <functional>
@@ -10,32 +13,33 @@
 
 namespace pss680ui {
 
+// Picture-esque 1988 Yamaha PortaSound PSS-680 hardware faceplate + unified 34px utility bar
+// + left-cheek Pitch/Mod wheels + 61 mini keys + 13 powder-blue apron pads + collapsible FM Editor Deck.
 class Pss680Panel : public juce::Component,
                     private juce::Timer {
 public:
-    static constexpr int kLogicalW = 1440;
-    static constexpr int kLogicalH = 780;
+    static constexpr int kLogicalW   = 1440;
+    static constexpr int kCollapsedH = 720;
+    static constexpr int kExpandedH  = 1220;
+    static constexpr int kTopBarH    = 34;
 
-    enum class CenterView {
-        Hardware = 0,
-        DeepSynth = 1
+    struct NamedBox {
+        juce::Rectangle<float> rect;
+        juce::String id;
     };
 
-    struct DeepParamSpec {
-        const char* label;
-        const char* group; // "OP1", "OP2", "GLB"
-        int byteIdx;
-        uint8_t mask;
-        uint8_t shift;
-        int maxVal;
-        bool invertDisplay; // true for TL (99 - raw)
-        bool isWaveform;
+    struct LabelFitItem {
+        juce::String text;
+        juce::Font font;
+        float availableWidth = 0.0f;
+        juce::String id;
     };
 
     explicit Pss680Panel(OpenAmPss680Processor& proc);
     ~Pss680Panel() override;
 
     void paint(juce::Graphics& g) override;
+    void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
@@ -45,88 +49,161 @@ public:
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
+    void focusLost(FocusChangeType cause) override;
 
     void refreshSnapshot();
     void setInjectedSnapshot(const OpenAmPss680Processor::UiSnapshot& snap, bool enabled);
     void setQwertyCaptureEnabled(bool enabled);
     void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
-    void setCenterView(CenterView v) { centerView_ = v; repaint(); }
-    CenterView centerView() const { return centerView_; }
 
-    std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
+    bool isExpanded() const noexcept { return expanded_; }
+    void setExpanded(bool expanded);
+    int logicalHeight() const noexcept { return expanded_ ? kExpandedH : kCollapsedH; }
+
+    // Cleanly releases held keys, QWERTY notes, spring-return Pitch Bend, and active gestures.
+    void releaseAllPerformanceInputs();
+
+    // Testable 25-key 1:1 QWERTY sync seam (Z..M, Q..I, no comma).
+    void syncQwertyKeys(const std::function<bool(int)>& isKeyDownPred, juce::ModifierKeys mods);
+
+    // Coordinate & geometry accessors for headless UI testing and verification.
+    juce::Point<float> toLogical(juce::Point<float> componentPt) const;
+    juce::Point<float> fromLogical(juce::Point<float> logicalPt) const;
+    juce::Rectangle<int> logicalToScreenRect(juce::Rectangle<float> logicalRect) const;
+    int openMenuCount() const noexcept { return openMenuCount_; }
+    Pss680EditorDeck& editorDeck() noexcept { return editorDeck_; }
+    const Pss680EditorDeck& editorDeck() const noexcept { return editorDeck_; }
+
+    juce::Rectangle<float> pitchWheelRect() const noexcept { return pitchWheelRect_; }
+    juce::Rectangle<float> modWheelRect() const noexcept { return modWheelRect_; }
+    juce::Rectangle<float> volumeSliderRect() const noexcept { return volumeSliderRect_; }
+    juce::Rectangle<float> keyboardRect() const noexcept { return keyboardRect_; }
+    juce::Rectangle<float> editorToggleRect() const noexcept { return editorToggleRect_; }
+    juce::Rectangle<float> bankSelectorRect() const noexcept { return bankBtnRect_; }
+    juce::Rectangle<float> drumPadRect(int pad0to7) const noexcept;
+    juce::Rectangle<float> drumSetRect(int set0to3) const noexcept;
+    juce::Rectangle<float> effectButtonRect(int eff0to5) const noexcept;
+    juce::Rectangle<float> synthButtonRect(int visual0to5) const noexcept;
+    juce::Rectangle<float> funcButtonRect(int func0to6) const noexcept;
+    std::vector<NamedBox> collectLayoutBoxes() const;
+    std::vector<LabelFitItem> collectLabelFitItems() const;
+    int hitTestKeyboardForTest(juce::Point<float> logicalPt) const { return hitTestKeyboard(logicalPt); }
+    int lastMouseKeyVelocity() const noexcept { return lastKeyVel_; }
+    int repaintCounter() const noexcept { return repaintCounter_; }
+
+    // Callbacks wired by OpenAmPss680Editor
+    std::function<void(bool expanded)> onToggleEditorExpanded;
+    std::function<void()> onOpenPatchBrowser;
+    std::function<void()> onOpenSettings;
 
 private:
     struct HitZone {
         juce::Rectangle<float> rect;
         std::string id;
         std::function<void()> onClick;
-        bool onlyHardwareView = false;
-        bool onlyDeepView = false;
+        bool hasParamMenu = false;
+        pss680::ParamId menuParamId = pss680::ParamId::MasterVolume;
+        bool isPatchStepBtn = false;
+        int stepDelta = 0;
     };
 
     void timerCallback() override;
-    juce::Point<float> toLogical(juce::Point<float> p) const;
+    void ensureStaticBackground(float physicalScale);
+    void paintStaticFaceplate(juce::Graphics& g) const;
+    void paintTopUtilityBar(juce::Graphics& g, const OpenAmPss680Processor::UiSnapshot& s) const;
+    void paintUpperDeckDynamic(juce::Graphics& g, const OpenAmPss680Processor::UiSnapshot& s) const;
+    void paintDisplayWindow(juce::Graphics& g, const OpenAmPss680Processor::UiSnapshot& s) const;
+    void paintWheels(juce::Graphics& g, const OpenAmPss680Processor::UiSnapshot& s) const;
+    void paintKeybed(juce::Graphics& g, const OpenAmPss680Processor::UiSnapshot& s) const;
+    void paintLowerPadApron(juce::Graphics& g, const OpenAmPss680Processor::UiSnapshot& s) const;
+
+    void rebuildLayout();
     int hitTestKeyboard(juce::Point<float> pt) const;
-    void rebuildLayoutZones();
-    void showVoiceBrowser();
-    void showStyleBrowser();
+    int computeKeyVelocity(float logicalY) const noexcept;
+    void showBankPopupMenu();
+    void showParamContextMenu(pss680::ParamId id, juce::Rectangle<float> logicalAnchor);
     void openRomChooser();
     void openSysexLoader();
     void openSysexSaver();
-    int readDeepParamValue(int idx, const std::array<uint8_t, 32>& vb) const;
-    void writeDeepParamValue(int idx, int newVal);
-
-    // Drawing primitives (1988 Yamaha PortaSound PSS-680 studio industrial aesthetic)
-    void drawSectionFrame(juce::Graphics& g, juce::Rectangle<float> r, const juce::String& title,
-                          juce::Colour accentCol, const juce::String& badge = {}) const;
-    void drawTopBar(juce::Graphics& g) const;
-    void drawBrandPlate(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void drawLedDisplayBezel(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void draw7SegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t segMask, juce::Colour litCol) const;
-    void drawLedDot(juce::Graphics& g, juce::Point<float> c, float radius, bool on, juce::Colour col) const;
-    void drawHardwareButton(juce::Graphics& g, juce::Rectangle<float> r, const juce::String& mainLabel,
-                            const juce::String& subLabel, juce::Colour bodyCol, bool ledOn = false,
-                            juce::Colour ledCol = juce::Colour(0xFFFF3A2E), bool hovered = false,
-                            bool tallStyle = false) const;
-    void drawTopPillButton(juce::Graphics& g, juce::Rectangle<float> r, const juce::String& label,
-                           bool active, juce::Colour accentCol, bool hovered) const;
-    void drawFmFlowVisualizer(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void drawMiniSinTblWave(juce::Graphics& g, juce::Rectangle<float> r, int sinTbl, juce::Colour col) const;
-    void drawDeepFmMatrix(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void drawDrumPadsBay(juce::Graphics& g) const;
-    void drawStereoVuAndSpecs(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void drawPitchWheelWell(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void drawKeyboard(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void drawMasterKnob(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void updateDragExportChildBounds();
+    uint64_t computeVisualFingerprint(const OpenAmPss680Processor::UiSnapshot& s) const noexcept;
+    void triggerRepaint();
 
     OpenAmPss680Processor& proc_;
+    UiResources res_;
+    Pss680PopupLookAndFeel popupLaf_;
+    Pss680EditorDeck editorDeck_;
+
     OpenAmPss680Processor::UiSnapshot snap_;
     OpenAmPss680Processor::UiSnapshot injectedSnap_;
     bool injectedMode_ = false;
+    bool expanded_ = false;
     bool qwertyEnabled_ = false;
     bool scrollWheelEnabled_ = true;
-    CenterView centerView_ = CenterView::Hardware;
 
+    // Physical-scale cached static polystyrene chassis + speakers + printed tables + silkscreen
+    juce::Image staticBg_;
+    float staticBgScale_ = 0.0f;
+    bool staticBgExpanded_ = false;
+
+    // Key geometry rects
     std::vector<HitZone> zones_;
-    juce::Rectangle<float> masterKnobRect_;
+    juce::Rectangle<float> leftSpeakerRect_;
+    juce::Rectangle<float> rightSpeakerRect_;
+    juce::Rectangle<float> voiceTableRect_;
+    juce::Rectangle<float> styleTableRect_;
+    juce::Rectangle<float> fmDiagramRect_;
+    juce::Rectangle<float> midiChartRect_;
+    juce::Rectangle<float> powerSliderRect_;
+    juce::Rectangle<float> volumeSliderRect_;
+    juce::Rectangle<float> displayWindowRect_;
+    juce::Rectangle<float> wheelBayRect_;
     juce::Rectangle<float> pitchWheelRect_;
+    juce::Rectangle<float> modWheelRect_;
     juce::Rectangle<float> keyboardRect_;
-    juce::Rectangle<float> fmVisRect_;
-    std::array<juce::Rectangle<float>, 18> deepParamRects_;
+    juce::Rectangle<float> editorToggleRect_;
+    juce::Rectangle<float> bankBtnRect_;
+    juce::Rectangle<float> patchBannerRect_;
+    juce::Rectangle<float> meterRect_;
 
+    std::array<juce::Rectangle<float>, 5> rhythmPadRects_{};
+    std::array<juce::Rectangle<float>, 8> handPercPadRects_{};
+    std::array<juce::Rectangle<float>, 4> percSetRects_{};
+    std::array<juce::Rectangle<float>, 6> effectBtnRects_{};
+    std::array<juce::Rectangle<float>, 6> synthBtnRects_{};
+    std::array<juce::Rectangle<float>, 7> funcBtnRects_{};
+    std::array<juce::Rectangle<float>, 5> bankLedBtnRects_{};
+    std::array<juce::Rectangle<float>, 3> accompModeRects_{};
+    std::array<juce::Rectangle<float>, 4> orchBtnRects_{};
+
+    // Interactive state
     std::string hoveredZoneId_;
-    int hoveredDeepParam_ = -1;
+    std::string pressedZoneId_;
+    bool hoveredVolume_ = false;
+    bool hoveredPitch_ = false;
+    bool hoveredMod_ = false;
+    int hoveredDrumPad_ = -1;
+    int pressedDrumPad_ = -1;
     int heldMouseKey_ = -1;
+    int lastKeyVel_ = 110;
+
+    bool draggingVolume_ = false;
     bool draggingPitch_ = false;
-    bool draggingMaster_ = false;
-    int draggingDeepParam_ = -1;
-    float dragStartY_ = 0.0f;
-    float dragStartMaster_ = 0.90f;
-    int dragStartDeepVal_ = 0;
+    bool draggingMod_ = false;
+    float dragLastY_ = 0.0f;
+    float dragAccumVal_ = 0.0f;
 
-    std::array<bool, 256> qwertyDown_{};
-    int qwertyOctaveOffset_ = 0;
+    int stepHoldDelta_ = 0;
+    int stepHoldTicks_ = 0;
+    int openMenuCount_ = 0;
+    int repaintCounter_ = 0;
+    uint64_t lastVisualHash_ = 0;
 
+    juce::String hoverStatusOverride_;
+    std::array<bool, 25> qwertyKeyActive_{};
+
+    suite::WavDragButton wavDragBtn_{ "WAV" };
+    suite::MidiDragButton midiDragBtn_{ "MID" };
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Pss680Panel)

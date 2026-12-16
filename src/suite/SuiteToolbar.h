@@ -96,7 +96,6 @@ public:
         styleBtn(abCopyBtn_, "Copy A/B", "Copy active slot into the other A/B slot");
         styleBtn(panicBtn_, "MIDI Panic", "All Sound Off / Silence stuck notes (Esc)");
         styleBtn(limBtn_, "Safety Limiter", "Cycle output safety limiter mode (Off / Soft / Brickwall / Lookahead)");
-        styleBtn(lockVolBtn_, "Lock Master", "Lock Master Volume & Safety Limiter across preset changes");
         styleBtn(wavBtn_, "Drag WAV", "Drag rendered audio preview clip to DAW");
         if (showMidiDrag_)
             styleBtn(midBtn_, "Drag MIDI", "Drag arpeggiator/sequencer MIDI clip to DAW");
@@ -135,9 +134,11 @@ public:
             if (!cb_.onZoomSelected)
                 return;
             const int id = zoomBox_.getSelectedId();
-            if (id == 999)
+            if (id == 999) {
                 cb_.onZoomSelected(-1.0f); // sentinel: fit to screen
-            else if (id > 0)
+                return;
+            }
+            if (id > 0)
                 cb_.onZoomSelected(static_cast<float>(id) / 100.0f);
         };
         addAndMakeVisible(zoomBox_);
@@ -159,11 +160,6 @@ public:
             limiterMode_ = (limiterMode_ + 1) % 4;
             updateLimiterLabel();
             if (cb_.onLimiterModeChanged) cb_.onLimiterModeChanged(limiterMode_);
-        };
-        lockVolBtn_.onClick = [this]() {
-            masterLocked_ = !masterLocked_;
-            updateThemeColors();
-            if (cb_.onMasterLockToggled) cb_.onMasterLockToggled(masterLocked_);
         };
         fxBtn_.onClick = [this]() { if (cb_.onTogglePostFx) cb_.onTogglePostFx(); };
         kbBtn_.onClick = [this]() { if (cb_.onToggleKeyboard) cb_.onToggleKeyboard(); };
@@ -354,9 +350,7 @@ public:
         panicBtn_.setBounds(r.removeFromRight(46));
         r.removeFromRight(gap * 2);
 
-        // Master Volume + Limiter + Lock
-        lockVolBtn_.setBounds(r.removeFromRight(36));
-        r.removeFromRight(2);
+        // Master Volume + Limiter
         limBtn_.setBounds(r.removeFromRight(48));
         r.removeFromRight(2);
         const int volW = std::min(76, std::max(44, r.getWidth() / 3));
@@ -395,7 +389,6 @@ private:
         applyBtn(abCopyBtn_, false);
         applyBtn(panicBtn_, false, true);
         applyBtn(limBtn_, limiterMode_ != 0);
-        applyBtn(lockVolBtn_, masterLocked_);
         applyBtn(wavBtn_, false);
         applyBtn(midBtn_, false);
         applyBtn(fxBtn_, postFxActive_);
@@ -418,7 +411,7 @@ private:
     juce::TextButton abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
     juce::TextButton panicBtn_{"PANIC"};
     juce::Slider volSlider_;
-    juce::TextButton limBtn_{"SOFT"}, lockVolBtn_{"LCK"};
+    juce::TextButton limBtn_{"SOFT"};
     WavDragButton wavBtn_{"WAV"};
     MidiDragButton midBtn_{"MID"};
     juce::TextButton fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
@@ -489,13 +482,10 @@ public:
             if (learning_) {
                 g.setColour(theme_.warn);
                 g.drawText("[LEARNING CC...]", r.removeFromLeft(110), juce::Justification::centredLeft, false);
-            } else if (cc_ >= 0) {
+            }
+            if (!learning_ && cc_ >= 0) {
                 g.setColour(theme_.ok);
                 g.drawText("CC " + juce::String(cc_), r.removeFromLeft(56), juce::Justification::centredLeft, false);
-            }
-            if (locked_) {
-                g.setColour(theme_.warn);
-                g.drawText("LOCKED", r.removeFromLeft(58), juce::Justification::centredLeft, false);
             }
         }
         g.setColour(theme_.muted);

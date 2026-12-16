@@ -1,133 +1,141 @@
 #include "PluginEditor.h"
 #include <algorithm>
+#include <cmath>
 
 OpenAmPss680Editor::OpenAmPss680Editor(OpenAmPss680Processor& proc)
     : AudioProcessorEditor(&proc), proc_(proc), panel_(proc) {
     setWantsKeyboardFocus(false);
     addAndMakeVisible(panel_);
-    addAndMakeVisible(hoverBar_);
 
-    panel_.onHoverInfo = [this](const juce::String& n, const juce::String& v, int cc, bool lck, bool lrn, const juce::String& d) {
-        if (n.isEmpty()) hoverBar_.clearInfo();
-        else             hoverBar_.setInfo(n, v, cc, lck, lrn, d);
+    panel_.onToggleEditorExpanded = [this](bool expanded) {
+        setEditorExpanded(expanded);
     };
-
-    suite::SuiteToolbar::Callbacks cb;
-    cb.onPrevPatch = [this] {
-        const int cur = proc_.getCurrentProgram();
-        proc_.setCurrentProgram((cur + 99) % 100);
-    };
-    cb.onNextPatch = [this] {
-        const int cur = proc_.getCurrentProgram();
-        proc_.setCurrentProgram((cur + 1) % 100);
-    };
-    cb.onOpenBrowser = [this] { togglePatchBrowserOverlay(); };
-    cb.onUndo = [this] { proc_.performUndo(); };
-    cb.onRedo = [this] { proc_.performRedo(); };
-    cb.onSelectAb = [this](int slot) { proc_.selectAbSlot(slot); };
-    cb.onCopyAb = [this] { proc_.copyActiveAbSlot(); };
-    cb.onPanic = [this] { proc_.uiClearAllKeys(); };
-    cb.onMasterVolumeChanged = [this](float db) {
-        auto s = proc_.getExtendedSettings();
-        s.rt.masterVolumeDb = db;
-        proc_.applyExtendedSettings(s);
-    };
-    cb.onLimiterModeChanged = [this](int mode) {
-        auto s = proc_.getExtendedSettings();
-        s.rt.limiterMode = mode;
-        proc_.applyExtendedSettings(s);
-    };
-    cb.onMasterLockToggled = [this](bool locked) {
-        auto s = proc_.getExtendedSettings();
-        s.rt.lockMasterSection = locked;
-        proc_.applyExtendedSettings(s);
-    };
-    cb.onRenderWav = [this]() -> juce::File { return proc_.renderPreviewWav(); };
-    cb.onRenderMidi = [this]() -> juce::File { return proc_.renderSeqMidiClip(); };
-    cb.onTogglePostFx = [this] {
-        const auto next = (panel_.centerView() == pss680ui::Pss680Panel::CenterView::Hardware)
-            ? pss680ui::Pss680Panel::CenterView::DeepSynth
-            : pss680ui::Pss680Panel::CenterView::Hardware;
-        panel_.setCenterView(next);
-        if (suiteToolbar_)
-            suiteToolbar_->setPostFxActive(next == pss680ui::Pss680Panel::CenterView::DeepSynth);
-    };
-    cb.onZoomSelected = [this](float factor) {
-        if (factor <= 0.0f) {
-            if (auto* disp = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
-                const auto area = disp->userArea;
-                factor = std::min(static_cast<float>(area.getWidth() - 40) / static_cast<float>(kWidth),
-                                  static_cast<float>(area.getHeight() - 60) / static_cast<float>(kHeight));
-            } else {
-                factor = 1.0f;
-            }
-        }
-        factor = std::clamp(factor, 0.5f, 2.0f);
-        setSize(juce::roundToInt(kWidth * factor), juce::roundToInt(kHeight * factor));
-    };
-    cb.onOpenSettings = [this] { toggleExtendedSettingsOverlay(); };
-
-    suiteToolbar_ = std::make_unique<suite::SuiteToolbar>(std::move(cb), true, true, false);
-    addAndMakeVisible(*suiteToolbar_);
+    panel_.onOpenPatchBrowser = [this] { togglePatchBrowserOverlay(); };
+    panel_.onOpenSettings = [this] { toggleExtendedSettingsOverlay(); };
 
     applyUiPreferences(proc_.getExtendedSettings());
 
+    const bool startExpanded = proc_.savedEditorExpanded();
+    panel_.setExpanded(startExpanded);
     setResizable(true, true);
-    setResizeLimits(720, 414, 2880, 1656);
-    if (auto* c = getConstrainer())
-        c->setFixedAspectRatio(static_cast<double>(kWidth) / static_cast<double>(kHeight));
+    updateResizeConstraints(startExpanded);
 
+    const int logicalH = startExpanded ? kExpandedH : kCollapsedH;
     const int sw = proc_.savedEditorWidth();
     const int sh = proc_.savedEditorHeight();
-    if (sw >= 720 && sh >= 414) setSize(sw, sh);
-    else                        setSize(kWidth, kHeight);
+    if (sw >= 720 && sh >= 360) {
+        const int fittedW = computeFittedWidth(sw, kWidth, logicalH);
+        const int fittedH = juce::roundToInt(double(fittedW) * double(logicalH) / double(kWidth));
+        setSize(fittedW, fittedH);
+    }
+    if (sw < 720 || sh < 360) {
+        const int fittedW = computeFittedWidth(kWidth, kWidth, logicalH);
+        const int fittedH = juce::roundToInt(double(fittedW) * double(logicalH) / double(kWidth));
+        setSize(fittedW, fittedH);
+    }
 
     startTimerHz(20);
 }
 
 OpenAmPss680Editor::~OpenAmPss680Editor() {
     stopTimer();
+    if (auditionKeyActive_) {
+        proc_.uiSetKeyboardKey(24, false, 0);
+        auditionKeyActive_ = false;
+    }
     fileChooser_.reset();
     patchBrowser_.reset();
     settingsDialog_.reset();
-    suiteToolbar_.reset();
 }
 
-void OpenAmPss680Editor::applyUiPreferences(const suite::ExtendedSettings& s) {
-    uiTheme_ = s.theme;
-    showHoverBar_ = s.hoverBarEnabled;
-    setWantsKeyboardFocus(s.qwertyCaptureEnabled);
-    panel_.setQwertyCaptureEnabled(s.qwertyCaptureEnabled);
-    panel_.setScrollWheelEnabled(s.scrollWheelEnabled);
-    tooltipWindow_.setMillisecondsBeforeTipAppears(s.tooltipsEnabled ? 550 : 1000000);
-    hoverBar_.setVisible(showHoverBar_);
-    const auto th = suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF22C9C0));
-    if (suiteToolbar_) suiteToolbar_->setTheme(th);
-    hoverBar_.setTheme(th);
+int OpenAmPss680Editor::computeFittedWidth(int currentWidth, int logicalW, int logicalH) {
+    int maxW = 2880;
+    int maxH = 2440;
+    if (auto* disp = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
+        const auto area = disp->userArea;
+        if (area.getWidth() >= 720 && area.getHeight() >= 480) {
+            maxW = int(double(area.getWidth()) * 0.94);
+            maxH = int(double(area.getHeight()) * 0.90);
+        }
+    }
+    const int maxWForHeight = int(std::floor(double(maxH) * double(logicalW) / double(std::max(1, logicalH))));
+    const int capW = std::max(720, std::min(maxW, maxWForHeight));
+    return std::clamp(currentWidth, 720, capW);
+}
+
+void OpenAmPss680Editor::updateResizeConstraints(bool expanded) {
+    const int logicalH = expanded ? kExpandedH : kCollapsedH;
+    const int minH = juce::roundToInt(720.0 * double(logicalH) / double(kWidth));
+    const int maxH = juce::roundToInt(2880.0 * double(logicalH) / double(kWidth));
+    setResizeLimits(720, minH, 2880, maxH);
+    if (auto* c = getConstrainer())
+        c->setFixedAspectRatio(double(kWidth) / double(logicalH));
+}
+
+void OpenAmPss680Editor::setEditorExpanded(bool expanded) {
+    panel_.setExpanded(expanded);
+    proc_.setSavedEditorExpanded(expanded);
+    updateResizeConstraints(expanded);
+
+    const int logicalH = expanded ? kExpandedH : kCollapsedH;
+    const int targetW = computeFittedWidth(getWidth() >= 720 ? getWidth() : kWidth, kWidth, logicalH);
+    const int targetH = juce::roundToInt(double(targetW) * double(logicalH) / double(kWidth));
+    setSize(targetW, targetH);
     resized();
     repaint();
 }
 
+void OpenAmPss680Editor::applyUiPreferences(const suite::ExtendedSettings& s) {
+    setWantsKeyboardFocus(s.qwertyCaptureEnabled);
+    panel_.setQwertyCaptureEnabled(s.qwertyCaptureEnabled);
+    panel_.setScrollWheelEnabled(s.scrollWheelEnabled);
+    tooltipWindow_.setMillisecondsBeforeTipAppears(s.tooltipsEnabled ? 550 : 1000000);
+    repaint();
+}
+
 void OpenAmPss680Editor::setBrowserOverlayVisible(bool show) {
-    if (show && !patchBrowser_) { togglePatchBrowserOverlay(); return; }
-    if (!show && patchBrowser_) { patchBrowser_.reset(); repaint(); }
+    if (show && !patchBrowser_) {
+        togglePatchBrowserOverlay();
+        return;
+    }
+    if (!show && patchBrowser_) {
+        patchBrowser_.reset();
+        repaint();
+    }
 }
 
 void OpenAmPss680Editor::setSettingsOverlayVisible(bool show) {
-    if (show && !settingsDialog_) { toggleExtendedSettingsOverlay(); return; }
-    if (!show && settingsDialog_) { settingsDialog_.reset(); repaint(); }
+    if (show && !settingsDialog_) {
+        toggleExtendedSettingsOverlay();
+        return;
+    }
+    if (!show && settingsDialog_) {
+        settingsDialog_.reset();
+        repaint();
+    }
 }
 
 void OpenAmPss680Editor::togglePatchBrowserOverlay() {
-    if (patchBrowser_) { patchBrowser_.reset(); repaint(); return; }
+    if (patchBrowser_) {
+        patchBrowser_.reset();
+        repaint();
+        return;
+    }
     settingsDialog_.reset();
     proc_.rebuildPatchManagerBanks();
 
     suite::PatchBrowserComponent::Callbacks cb;
     cb.onLoadPatch = [this](const suite::PatchRecord& r) { proc_.loadPatchRecord(r); };
-    cb.onAutoAudition = [this] { proc_.uiSetKeyboardKey(24, true); };
-    cb.onSavePatch = [this](const juce::String& n, const juce::String&) {
-        proc_.saveCurrentPatchToUserBank(n, "user_default");
+    // Timed auto-audition note-on/note-off (fixes stuck key 24 bug).
+    cb.onAutoAudition = [this] {
+        if (auditionKeyActive_)
+            proc_.uiSetKeyboardKey(24, false, 0);
+        proc_.uiSetKeyboardKey(24, true, 108);
+        auditionKeyActive_ = true;
+        auditionTicksRemaining_ = 9; // ~450 ms @ 20 Hz
+    };
+    cb.onSavePatch = [this](const juce::String& name, const juce::String& cat) {
+        proc_.saveCurrentPatchToUserBank(name, "user_default", cat);
     };
     cb.onSavePatchAs = cb.onSavePatch;
     cb.onRevertPatch = [this] { proc_.revertToSavedPatch(); };
@@ -137,25 +145,28 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
     cb.onPastePatch = [this] { proc_.pastePatchFromClipboard(); };
     cb.onImportFiles = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Import PSS-680 Patches / SysEx / ROM ZIP",
+            "Import PSS-680 SysEx (.syx/.mid), Patches, or ROM ZIP",
             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
-            "*.syx;*.pss680patch;*.zip;*.bin;*.rom");
+            "*.syx;*.mid;*.midi;*.pss680patch;*.zip;*.bin;*.rom");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectMultipleItems,
                                   [this](const juce::FileChooser& fc) {
-                                      for (const auto& f : fc.getResults()) proc_.importPatchFile(f);
+                                      for (const auto& f : fc.getResults())
+                                          proc_.importPatchFile(f);
                                       proc_.rebuildPatchManagerBanks();
-                                      if (patchBrowser_) patchBrowser_->reload();
+                                      if (patchBrowser_)
+                                          patchBrowser_->reload();
                                   });
     };
     cb.onExportSyx = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Export PSS-680 Custom Bank SysEx (.syx)",
-            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pss680_bank1.syx"),
+            "Export PSS-680 Format 00H SysEx (.syx)",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pss680_voice.syx"),
             "*.syx");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this](const juce::FileChooser& fc) {
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) proc_.saveCustomBankSysexFile(f, 0);
+                                      if (f != juce::File())
+                                          proc_.saveCustomBankSysexFile(f, 0);
                                   });
     };
     cb.onExportZip = [this] {
@@ -166,7 +177,8 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this](const juce::FileChooser& fc) {
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) proc_.exportPatchPackZip(f);
+                                      if (f != juce::File())
+                                          proc_.exportPatchPackZip(f);
                                   });
     };
     cb.onCreateUserBank = [this](const juce::String& n) { proc_.createUserPatchBank(n); if (patchBrowser_) patchBrowser_->reload(); };
@@ -181,7 +193,11 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
 }
 
 void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
-    if (settingsDialog_) { settingsDialog_.reset(); repaint(); return; }
+    if (settingsDialog_) {
+        settingsDialog_.reset();
+        repaint();
+        return;
+    }
     patchBrowser_.reset();
 
     suite::ExtendedSettingsDialog::Callbacks cb;
@@ -190,6 +206,8 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
         applyUiPreferences(next);
     };
     cb.onSaveDefaults = [this]() { proc_.getExtendedSettings().saveDefaults("OpenAM-PSS680"); };
+    cb.onSaveCcProfile = [this](const juce::File& f) { proc_.midiCc().saveProfile(f); };
+    cb.onLoadCcProfile = [this](const juce::File& f) { proc_.midiCc().loadProfile(f); };
     cb.onClose = [this] { settingsDialog_.reset(); repaint(); };
 
     auto romInfo = proc_.buildHardwareRomInfo();
@@ -200,7 +218,8 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this](const juce::FileChooser& fc) {
                                       const auto f = fc.getResult();
-                                      if (f.exists()) proc_.loadRomsFromFolderOrZip(f);
+                                      if (f.exists())
+                                          proc_.loadRomsFromFolderOrZip(f);
                                   });
     };
     romInfo.onBackupNvram = [this] {
@@ -210,7 +229,8 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this](const juce::FileChooser& fc) {
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) proc_.exportNvramBackup(f);
+                                      if (f != juce::File())
+                                          proc_.exportNvramBackup(f);
                                   });
     };
     romInfo.onRestoreNvram = [this] {
@@ -220,7 +240,8 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this](const juce::FileChooser& fc) {
                                       const auto f = fc.getResult();
-                                      if (f.existsAsFile()) proc_.importNvramBackup(f);
+                                      if (f.existsAsFile())
+                                          proc_.importNvramBackup(f);
                                   });
     };
 
@@ -231,69 +252,85 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
 }
 
 void OpenAmPss680Editor::timerCallback() {
-    if (!suiteToolbar_) return;
-    const auto s = proc_.getUiSnapshot();
-    const juce::String pName = proc_.getProgramName(proc_.getCurrentProgram());
-    suiteToolbar_->setPatchDisplay(pName.isNotEmpty() ? pName : "00 Synth Brass", proc_.isPatchDirty());
-    suiteToolbar_->setUndoState(proc_.canUndo(), proc_.canRedo());
-    suiteToolbar_->setAbState(proc_.abActiveSlot());
-    const auto& ext = proc_.getExtendedSettings();
-    suiteToolbar_->setMasterState(ext.rt.masterVolumeDb, ext.rt.limiterMode, ext.rt.lockMasterSection);
-    suiteToolbar_->setPostFxActive(panel_.centerView() == pss680ui::Pss680Panel::CenterView::DeepSynth);
-    int voices = 0;
-    for (int i = 0; i < 12; ++i) if (s.panel.activeFmVoices & (1u << i)) ++voices;
-    suiteToolbar_->updateTelemetry(s.panel.peakL, s.panel.peakR, s.limiterGrDb, s.clipped, voices, s.cpuLoadPct);
+    if (!auditionKeyActive_)
+        return;
+    if (--auditionTicksRemaining_ <= 0) {
+        proc_.uiSetKeyboardKey(24, false, 0);
+        auditionKeyActive_ = false;
+    }
 }
 
 void OpenAmPss680Editor::paint(juce::Graphics& g) {
-    g.fillAll(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF22C9C0)).bg);
+    g.fillAll(pss680ui::pal::kStudioBg);
 }
 
 void OpenAmPss680Editor::paintOverChildren(juce::Graphics& g) {
-    if (!dragHover_) return;
-    const auto b = getLocalBounds().toFloat().reduced(8.0f);
-    g.setColour(juce::Colour(0xCC0A0D12));
+    if (!dragHover_)
+        return;
+    const auto b = getLocalBounds().toFloat().reduced(10.0f);
+    g.setColour(juce::Colour(0xD80D1016));
     g.fillRoundedRectangle(b, 10.0f);
-    g.setColour(juce::Colour(0xFF22C9C0));
+    g.setColour(pss680ui::pal::kSilkBlue);
     g.drawRoundedRectangle(b, 10.0f, 2.5f);
-    g.setFont(juce::Font(juce::FontOptions(22.0f).withStyle("Bold")));
+    g.setFont(juce::Font(juce::FontOptions(20.0f).withStyle("Bold")));
     g.setColour(juce::Colours::white);
-    g.drawText("DROP YAMAHA PSS-680 ROM (.ZIP / .BIN) OR SYSEX (.SYX)",
+    g.drawText(dragBanner_.isNotEmpty() ? dragBanner_
+                                       : "DROP PSS-680 SYSEX (.SYX / .MID), PATCH, OR ROM (.ZIP / .BIN)",
                b.toNearestInt(), juce::Justification::centred);
 }
 
 void OpenAmPss680Editor::resized() {
     proc_.setSavedEditorSize(getWidth(), getHeight());
-    auto area = getLocalBounds();
-    if (suiteToolbar_) suiteToolbar_->setBounds(area.removeFromTop(kToolbarH));
-    if (showHoverBar_) hoverBar_.setBounds(area.removeFromBottom(kHoverH));
-    else               hoverBar_.setBounds(0, 0, 0, 0);
+    const auto area = getLocalBounds();
     panel_.setBounds(area);
 
-    auto overlayArea = getLocalBounds().withTrimmedTop(kToolbarH);
-    if (patchBrowser_) patchBrowser_->setBounds(overlayArea);
-    if (settingsDialog_) settingsDialog_->setBounds(overlayArea);
+    const int topBarPx = juce::roundToInt(double(pss680ui::Pss680Panel::kTopBarH)
+                                          * double(getHeight()) / double(panel_.logicalHeight()));
+    const auto overlayArea = area.withTrimmedTop(topBarPx);
+    if (patchBrowser_)
+        patchBrowser_->setBounds(overlayArea);
+    if (settingsDialog_)
+        settingsDialog_->setBounds(overlayArea);
 }
 
 bool OpenAmPss680Editor::isInterestedInFileDrag(const juce::StringArray& files) {
-    for (const auto& f : files) {
-        const auto ext = juce::File(f).getFileExtension().toLowerCase();
-        if (ext == ".zip" || ext == ".bin" || ext == ".rom" || ext == ".syx" || ext == ".pss680patch") return true;
-    }
-    return false;
+    return classifyDroppedFiles(files).anySupported;
+}
+
+void OpenAmPss680Editor::fileDragEnter(const juce::StringArray& files, int, int) {
+    const auto cls = classifyDroppedFiles(files);
+    dragHover_ = cls.anySupported;
+    dragBanner_ = cls.bannerText;
+    repaint();
+}
+
+void OpenAmPss680Editor::fileDragExit(const juce::StringArray&) {
+    dragHover_ = false;
+    dragBanner_.clear();
+    repaint();
 }
 
 void OpenAmPss680Editor::filesDropped(const juce::StringArray& files, int, int) {
     dragHover_ = false;
-    for (const auto& f : files) proc_.importPatchFile(juce::File(f));
+    dragBanner_.clear();
+    for (const auto& f : files)
+        proc_.importPatchFile(juce::File(f));
     panel_.refreshSnapshot();
     repaint();
 }
 
 bool OpenAmPss680Editor::keyPressed(const juce::KeyPress& key) {
+    if (key.isKeyCode(juce::KeyPress::escapeKey)) {
+        panel_.releaseAllPerformanceInputs();
+        proc_.uiClearAllKeys();
+        return true;
+    }
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
-        if (key.getModifiers().isShiftDown()) proc_.performRedo();
-        else                                  proc_.performUndo();
+        if (key.getModifiers().isShiftDown()) {
+            proc_.performRedo();
+            return true;
+        }
+        proc_.performUndo();
         return true;
     }
     return false;

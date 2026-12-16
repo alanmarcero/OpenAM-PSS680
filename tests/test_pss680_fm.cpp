@@ -1,0 +1,265 @@
+#include "emu/Pss680Board.h"
+#include "emu/Pss680StandaloneFm.h"
+#include "emu/Pss680Sysex.h"
+#include "emu/Ym3419Ryp7.h"
+#include "emu/Ym3420Opu.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <string>
+#include <vector>
+
+using namespace pss680;
+
+namespace {
+
+int gFails = 0;
+
+void check(bool ok, const char* msg) {
+    std::printf("  [%s] %s\n", ok ? "PASS" : "FAIL", msg);
+    if (!ok)
+        ++gFails;
+}
+
+std::vector<uint8_t> readFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f.is_open())
+        return {};
+    const auto sz = f.tellg();
+    if (sz <= 0)
+        return {};
+    std::vector<uint8_t> buf(static_cast<size_t>(sz));
+    f.seekg(0);
+    f.read(reinterpret_cast<char*>(buf.data()), sz);
+    return buf;
+}
+
+std::string findPresetsDir() {
+    const char* candidates[] = { "presets", "../presets", "../../presets" };
+    for (const char* c : candidates) {
+        std::ifstream test(std::string(c) + "/pss680_factory_100.syx", std::ios::binary);
+        if (test.is_open())
+            return c;
+    }
+    return "presets";
+}
+
+double measureFreqHz(const std::vector<float>& buf, double sr) {
+    const size_t start = buf.size() / 4;
+    size_t firstCross = 0;
+    size_t lastCross = 0;
+    int crossings = 0;
+    for (size_t i = start + 1; i < buf.size(); ++i) {
+        if (buf[i - 1] <= 0.0f && buf[i] > 0.0f) {
+            if (crossings == 0)
+                firstCross = i;
+            lastCross = i;
+            ++crossings;
+        }
+    }
+    if (crossings < 6 || lastCross <= firstCross)
+        return 0.0;
+    return double(crossings - 1) * sr / double(lastCross - firstCross);
+}
+
+} // namespace
+
+int main() {
+    std::printf("=== OpenAM-PSS680: Standalone FM Engine & Silicon Fixes Verification ===\n");
+
+    // 1. Sweep all 259 bundled open-web voices across 44.1, 48, and 96 kHz
+    const std::string dir = findPresetsDir();
+    const char* files[4] = {
+        "/pss680_factory_100.syx", "/keri_ferenc_100.syx",
+        "/alfonse_music_34.syx", "/gouldin84_25.syx"
+    };
+    std::vector<VoicePatch> allVoices;
+    for (const char* f : files) {
+        const auto raw = readFile(dir + f);
+        const auto res = sysex::parseRawSysexStream(raw.data(), raw.size());
+        allVoices.insert(allVoices.end(), res.voices.begin(), res.voices.end());
+    }
+    check(allVoices.size() == 259, "Loaded all 259 open-web voices for FM engine sweep");
+
+    const double sampleRates[3] = { 44100.0, 48000.0, 96000.0 };
+    bool allFinite = true;
+    float globalPeak = 0.0f;
+    int audibleAt48k = 0;
+
+    for (double sr : sampleRates) {
+        Pss680StandaloneFmEngine eng;
+        eng.prepare(sr);
+        const int blockN = int(sr * 0.045); // 45 ms note render
+        std::vector<float> bufL(static_cast<size_t>(blockN));
+        std::vector<float> bufR(static_cast<size_t>(blockN));
+
+        const size_t stride = (sr == 48000.0) ? 1u : 5u; // Sweep all 259 @ 48k, representative subset @ 44.1k/96k
+        for (size_t i = 0; i < allVoices.size(); i += stride) {
+            eng.reset();
+            eng.setVoicePatch(allVoices[i], true);
+            eng.noteOn(60, 110);
+            float pk = 0.0f;
+            const int maxPasses = (sr == 48000.0 && (allVoices[i].bytes[8] & 0x3Fu) < 24) ? 24 : 1;
+            for (int pass = 0; pass < maxPasses; ++pass) {
+                eng.renderAudioMulti(bufL.data(), bufR.data(), nullptr, nullptr, nullptr, nullptr, blockN);
+                for (int n = 0; n < blockN; ++n) {
+                    if (!std::isfinite(bufL[size_t(n)]) || !std::isfinite(bufR[size_t(n)]))
+                        allFinite = false;
+                    pk = std::max(pk, std::max(std::abs(bufL[size_t(n)]), std::abs(bufR[size_t(n)])));
+                }
+                if (pk > 0.01f)
+                    break;
+            }
+            globalPeak = std::max(globalPeak, pk);
+            if (sr == 48000.0 && pk > 0.005f)
+                ++audibleAt48k;
+        }
+    }
+    std::printf("  259-voice sweep: finite=%d peak=%.4f audible@48k=%d/%zu\n",
+                allFinite ? 1 : 0, globalPeak, audibleAt48k, allVoices.size());
+    check(allFinite, "Zero NaNs or Infs across 44.1, 48, and 96 kHz sweeps");
+    check(globalPeak > 0.1f && globalPeak <= 1.0f, "Global peak stays strictly <= 0.0 dBFS");
+    check(audibleAt48k >= 255, "Virtually all 259/259 bundled open-web voices are cleanly audible");
+
+    // 2. Verify YM3420 DT2 (+600 cents) coarse detune on $A8 bit 6
+    {
+        Ym3420Opu opu;
+        opu.writeReg(0x20, 0x40); // voice 0 out enable, FB=0
+        opu.writeReg(0x40, 0x01);
+        opu.writeReg(0x60, 0x7F); // mod silent
+        opu.writeReg(0x48, 0x01); // car MUL=1
+        opu.writeReg(0x68, 0x00); // car full level
+        opu.writeReg(0x88, 0x3F); // instant attack
+        opu.writeReg(0xA8, 0x40); // DT2 = ON (+600 cents!)
+        opu.writeReg(0xC8, 0x00);
+        opu.writeReg(0xE8, 0x08);
+        // A4 (440 Hz): fnum=4027, block=4
+        opu.writeReg(0x28, uint8_t((4027 >> 6) & 0x1Fu));
+        opu.writeReg(0x30, uint8_t(4027 & 0x3Fu));
+        opu.writeReg(0x38, uint8_t((((4027 >> 11) & 0x03u) << 5) | (4u << 2)));
+        opu.writeReg(0x08, 0x18);
+
+        std::vector<float> buf(12000);
+        for (auto& s : buf)
+            s = opu.clockSample();
+        const double hz = measureFreqHz(buf, Ym3420Opu::kSampleRate);
+        const double centsAboveA4 = 1200.0 * std::log2(hz / 440.0);
+        std::printf("  YM3420 DT2 (+600c) measured freq = %.2f Hz (%.2f cents)\n", hz, centsAboveA4);
+        check(std::abs(centsAboveA4 - 600.0) < 3.0, "YM3420 $A8 bit 6 DT2 shifts pitch by +600 cents");
+
+        // Verify precomputed lfoInc_ changes immediately on writeReg(0x16)
+        const uint32_t inc0 = opu.lfoIncrement();
+        opu.writeReg(0x16, 0xEE);
+        const uint32_t inc1 = opu.lfoIncrement();
+        check(inc1 > inc0, "YM3420 precomputed lfoInc_ updates on writeReg(0x16)");
+    }
+
+    // 3. Verify YM3419 RYP7 $1002 bit 6 half-speed playback
+    {
+        std::vector<uint8_t> synthRom(0x1000, 0);
+        // Wave 0: 8-bit PCM from byte 0x100..0x200 (255 samples), ptr[0] = (0x100/8)|1 = 0x21, ptr[1] = 0x40
+        synthRom[0] = 0x21; synthRom[1] = 0x00;
+        synthRom[2] = 0x40; synthRom[3] = 0x00;
+        for (size_t i = 0x101; i < 0x200; ++i)
+            synthRom[i] = 0x40;
+
+        Ym3419Ryp7 ryp;
+        check(ryp.loadWaveRom(synthRom.data(), synthRom.size()), "YM3419 loads synthetic wave ROM");
+        ryp.writeReg(1, 0x60); // pan=3, atten=0
+        ryp.writeReg(2, 0x00); // wave 0, normal speed
+        ryp.writeReg(0, 0x00); // trigger ch 0
+        int normalSamples = 0;
+        while ((ryp.activeChannelMask() & 1u) != 0 && normalSamples < 4000) {
+            float l = 0, r = 0;
+            ryp.clockSample(48000.0, l, r);
+            ++normalSamples;
+        }
+
+        ryp.writeReg(2, 0x40); // wave 0, bit 6 = halfSpeed!
+        ryp.writeReg(0, 0x00);
+        int halfSamples = 0;
+        while ((ryp.activeChannelMask() & 1u) != 0 && halfSamples < 4000) {
+            float l = 0, r = 0;
+            ryp.clockSample(48000.0, l, r);
+            ++halfSamples;
+        }
+        std::printf("  YM3419 normal=%d samples, halfSpeed($1002 b6)=%d samples\n", normalSamples, halfSamples);
+        check(halfSamples >= normalSamples * 2 - 4 && halfSamples <= normalSamples * 2 + 4,
+              "YM3419 $1002 bit 6 halves playback speed accurately");
+    }
+
+    // 4. Verify Pitch Bend, Mod Wheel, Stereo Chorus, EG Reverb, and Drum Pads in Standalone FM Engine
+    {
+        Pss680StandaloneFmEngine eng;
+        eng.prepare(48000.0);
+        // Pure sine patch for exact pitch measurement
+        if (allVoices.size() >= 100)
+            eng.setVoicePatch(allVoices[99], false);
+        eng.setParam(ParamId::FxVibrato, 0.0f);
+        eng.setParam(ParamId::PitchBendRange, 2.0f);
+        eng.noteOn(69, 115);
+
+        std::vector<float> baseL(8192), baseR(8192), bentL(8192), bentR(8192);
+        eng.renderAudioMulti(baseL.data(), baseR.data(), nullptr, nullptr, nullptr, nullptr, 8192);
+        const double hzBase = measureFreqHz(baseL, 48000.0);
+
+        eng.setPitchBend(+1.0f);
+        eng.renderAudioMulti(bentL.data(), bentR.data(), nullptr, nullptr, nullptr, nullptr, 8192);
+        const double hzBent = measureFreqHz(bentL, 48000.0);
+        std::printf("  Standalone Pitch Bend (+2 ST): %.2f Hz -> %.2f Hz\n", hzBase, hzBent);
+        check(hzBent > hzBase * 1.10, "Standalone Pitch Bend shifts live voice pitch cleanly");
+
+        // Stereo Chorus stereo decorrelation
+        eng.setPitchBend(0.0f);
+        eng.setParam(ParamId::FxChorus, 1.0f);
+        eng.renderAudioMulti(baseL.data(), baseR.data(), nullptr, nullptr, nullptr, nullptr, 4096);
+        double diffE = 0.0;
+        for (int i = 0; i < 4096; ++i)
+            diffE += double(baseL[size_t(i)] - baseR[size_t(i)]) * double(baseL[size_t(i)] - baseR[size_t(i)]);
+        check(diffE > 0.1, "Standalone Stereo Chorus creates stereo width");
+
+        // Drum pads produce clean audio on cold boot without Wave ROM
+        eng.allNotesOff(true);
+        eng.triggerDrumPad(1, 0, 0.9f); // Bass drum
+        eng.renderAudioMulti(baseL.data(), baseR.data(), nullptr, nullptr, nullptr, nullptr, 1024);
+        float dPeak = 0.0f;
+        for (int i = 0; i < 1024; ++i)
+            dPeak = std::max(dPeak, std::abs(baseL[size_t(i)]));
+        check(dPeak > 0.05f, "Standalone Hand Percussion fallback produces crisp drum hit without ROMs");
+    }
+
+    // 5. Verify Pss680Board::loadLiveEditState() NEVER overwrites $0000-$01FF or romBank_!
+    {
+        Pss680Board board;
+        const uint8_t origBank = board.romBank();
+        const uint8_t origZp0 = board.readInternalRam(0x0000);
+        const uint8_t origStackTop = board.readInternalRam(0x01FF);
+
+        // Construct a legacy 8719-byte blob with poisoned internalRam_ (0xAA) and poisoned romBank_ (0x0D)
+        std::vector<uint8_t> poisonedLegacy(8192 + 512 + 12 + 3, 0x00);
+        for (size_t i = 8192; i < 8192 + 512; ++i)
+            poisonedLegacy[i] = 0xAA;
+        poisonedLegacy[8192 + 512 + 12 + 1] = 0x0D; // poisoned romBank_
+
+        check(board.loadLiveEditState(poisonedLegacy.data(), poisonedLegacy.size()),
+              "Legacy live state blob accepted cleanly");
+        check(board.readInternalRam(0x0000) == origZp0 && board.readInternalRam(0x01FF) == origStackTop,
+              "loadLiveEditState() NEVER overwrites 65C02 zero-page/stack ($0000-$01FF)");
+        check(board.romBank() == origBank,
+              "loadLiveEditState() NEVER overwrites live romBank_ ($1800)");
+
+        // Verify v2 saveLiveEditState/loadLiveEditState round-trips TC5565 SRAM cleanly
+        std::array<uint8_t, 32> testVoice{};
+        testVoice[0] = 0x55; testVoice[15] = 0x78;
+        board.writeCustomVoiceSram(2, testVoice);
+        const auto savedV2 = board.saveLiveEditState();
+        Pss680Board board2;
+        check(board2.loadLiveEditState(savedV2.data(), savedV2.size()), "v2 live state restores cleanly");
+        check(board2.readCustomVoice(2) == testVoice, "v2 live state preserves TC5565 Custom Bank SRAM");
+    }
+
+    std::printf("=== Standalone FM & Silicon Result: %s (%d failures) ===\n",
+                gFails == 0 ? "PASS" : "FAIL", gFails);
+    return gFails == 0 ? 0 : 1;
+}

@@ -358,9 +358,12 @@ public:
             // Parse either cents (contains '.') or ratio (a/b or integer)
             const auto tokEnd = trimmed.find_first_of(" \t\r\n");
             const std::string tok = trimmed.substr(0, tokEnd);
+            bool parsedEntry = false;
             if (tok.find('.') != std::string::npos) {
                 cents.push_back(std::atof(tok.c_str()));
-            } else {
+                parsedEntry = true;
+            }
+            if (!parsedEntry) {
                 const auto slash = tok.find('/');
                 if (slash != std::string::npos) {
                     const double num = std::atof(tok.substr(0, slash).c_str());
@@ -368,12 +371,14 @@ public:
                     if (num <= 0.0 || den <= 0.0)
                         return false;
                     cents.push_back(1200.0 * std::log2(num / den));
-                } else {
-                    const double val = std::atof(tok.c_str());
-                    if (val <= 0.0)
-                        return false;
-                    cents.push_back(1200.0 * std::log2(val));
+                    parsedEntry = true;
                 }
+            }
+            if (!parsedEntry) {
+                const double val = std::atof(tok.c_str());
+                if (val <= 0.0)
+                    return false;
+                cents.push_back(1200.0 * std::log2(val));
             }
             if (static_cast<int>(cents.size()) >= expectedCount)
                 break;
@@ -407,10 +412,8 @@ public:
                     refHz = parsedHz;
                 formalOctave = std::max(1, std::atoi(klines[6].c_str()));
                 for (size_t i = 7; i < klines.size() && static_cast<int>(kbmMap.size()) < kbmSize; ++i) {
-                    if (klines[i][0] == 'x' || klines[i][0] == 'X')
-                        kbmMap.push_back(-1);
-                    else
-                        kbmMap.push_back(std::atoi(klines[i].c_str()));
+                    const bool unmapped = (klines[i][0] == 'x' || klines[i][0] == 'X');
+                    kbmMap.push_back(unmapped ? -1 : std::atoi(klines[i].c_str()));
                 }
             }
         }
@@ -586,6 +589,7 @@ struct RtSettings
     int safetyBufferBlocks = 0;
     int dspClockPercent = 100;
     bool turboMidi = true;
+    bool sendDawMidiClock = false; // Default OFF so host transport does not unexpectedly start rhythm
     bool multicoreEnabled = true;
 
     bool ignoreProgramChange = false;
@@ -658,6 +662,7 @@ struct ExtendedSettings
         xml->setAttribute("safetyBufferBlocks", rt.safetyBufferBlocks);
         xml->setAttribute("dspClockPercent", rt.dspClockPercent);
         xml->setAttribute("turboMidi", rt.turboMidi);
+        xml->setAttribute("sendDawMidiClock", rt.sendDawMidiClock);
         xml->setAttribute("multicoreEnabled", rt.multicoreEnabled);
         xml->setAttribute("useOpenGl", useOpenGl);
         xml->setAttribute("limiterMode", rt.limiterMode);
@@ -739,6 +744,7 @@ struct ExtendedSettings
         rt.safetyBufferBlocks = std::clamp(xml->getIntAttribute("safetyBufferBlocks", rt.safetyBufferBlocks), 0, 2);
         rt.dspClockPercent = std::clamp(xml->getIntAttribute("dspClockPercent", rt.dspClockPercent), 50, 150);
         rt.turboMidi = xml->getBoolAttribute("turboMidi", rt.turboMidi);
+        rt.sendDawMidiClock = xml->getBoolAttribute("sendDawMidiClock", rt.sendDawMidiClock);
         rt.multicoreEnabled = xml->getBoolAttribute("multicoreEnabled", rt.multicoreEnabled);
         useOpenGl = xml->getBoolAttribute("useOpenGl", useOpenGl);
         rt.limiterMode = std::clamp(xml->getIntAttribute("limiterMode", rt.limiterMode), 0, 3);

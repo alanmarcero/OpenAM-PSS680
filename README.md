@@ -1,105 +1,102 @@
 # OpenAM-PSS680
 
-Hardware-level emulator of the 1988 Yamaha PortaSound PSS-680 Music Station, packaged as a VST3, AU, LV2, and Standalone instrument. It executes the original 256 KB Yamaha `XE416D00` 65C02 firmware ROM and 256 KB `XE405B00` 12-bit/8-bit PCM drum wave ROM in cycle-locked real time across emulated YM3420BF ("OPU"), YM3419B ("RYP7"), and XE415A0 silicon.
+Cross-platform hardware-level emulator of the **1988 Yamaha PortaSound PSS-680 "Music Station"** 2-operator FM + 32-wave PCM percussion + Stereo Chorus synthesizer, packaged as **VST3, AU, LV2, CLAP, and Standalone** plugins for Windows, macOS (Universal `arm64` + `x86_64`), and Linux.
 
 Unofficial preservation project: not made, endorsed, or supported by Yamaha Corporation.
 
-![OpenAM-PSS680 hardware panel running Voice 00 Synth Brass](docs/screenshots/preview.png)
+![OpenAM-PSS680 1988 hardware faceplate](docs/screenshots/preview.png)
 
 [Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
-## Bring your own ROM
+## Two Operating Modes: Cold-Boot Standalone FM or BYOR Hardware ROM
 
-No proprietary Yamaha ROM binaries are included in this repository. Supply your own legally dumped PSS-680 Program and Wave ROMs (or a `.zip` archive containing both):
+OpenAM-PSS680 plays immediately on cold boot with **zero proprietary ROMs required**, powered by **259 pre-bundled open-web Yamaha PSS-680 / PSS-x80 72-byte Format `00H` FM presets** driving the real 12-voice `YM3420BF` ("OPU") silicon model and Stereo Chorus. Whenever you supply your own legally dumped `XE416D00` + `XE405B00` ROMs, the plugin seamlessly switches to full cycle-locked 65C02 firmware + `YM3419B` 32-wave PCM drum emulation while continuing to load any bundled or imported Format `00H` preset into TC5565 SRAM / User Banks `1-5`.
+
+### Pre-Bundled Open-Web Presets (259 Verified Voices, Zero ROMs)
+
+All 259 voices are strictly validated 72-byte Yamaha Format `00H` (`F0 43 76 00 ... F7`) SysEx packets with exact two's-complement checksums and zero duplicates (see [presets/README.md](presets/README.md) and [docs/SYSEX.md](docs/SYSEX.md) for sources, SHA-256 hashes, and upstream attributions):
+
+| Bank | Voices | Source & Notes |
+|---|---|---|
+| `PSS-680 Factory 00-99` | 100 | Yamaha 1988 factory SysEx voice dumps re-indexed into authentic 1988 PSS-680 `00..99` order (`00 Synth Brass` through `99 Sine Wave`). |
+| `Keri Ferenc 100` | 100 | Keri Ferenc original PSS-x80 custom voices (`100/100` valid). |
+| `Alfonse Music 34` | 34 | Alfonse Music custom PSS-x80 voices (7 Ctrlr nibble-corrupted `.syx` files excluded). |
+| `Gouldin84 25` | 25 | Gouldin84 PortaSound Studio MIT original voices cleanly encoded to Format `00H`. |
+| `User Banks 1-5` | 5 | Seeded on cold boot with curated presets; persisted via TC5565 SRAM / DAW state. |
+
+### Bring Your Own ROM (Optional Full 65C02 Firmware Mode)
+
+No proprietary Yamaha ROM binaries are included in this repository. To run the original 1988 firmware Auto Accompaniment, Demo Song, and 32-wave `YM3419B` ROM drums, supply your own legally dumped binaries (or a `.zip` containing both):
 
 | File | Description | Size |
 |---|---|---|
-| `yamaha_pss680_XE416D00_prog.bin` (also accepts `XE416D00_prog.bin` or `pss680_prog.bin`) | 65C02 Program, Voice, and Style ROM (`XE416D00`) | 262,144 bytes (256 KB) |
-| `yamaha_pss680_XE405B00_wave.bin` (also accepts `XE405B00_wave.bin` or `pss680_wave.bin`) | YM3419B PCM Drum Wave ROM (`XE405B00`) | 262,144 bytes (256 KB) |
+| `yamaha_pss680_XE416D00_prog.bin` (also `XE416D00_prog.bin` / `pss680_prog.bin`) | 65C02 Program, Voice, and Style ROM (`XE416D00`) | 262,144 bytes (256 KB) |
+| `yamaha_pss680_XE405B00_wave.bin` (also `XE405B00_wave.bin` / `pss680_wave.bin`) | YM3419B PCM Drum Wave ROM (`XE405B00`) | 262,144 bytes (256 KB) |
 | `yamaha_pss680.zip` (alternative) | ZIP archive containing both binaries above | Both ROMs |
 
-On startup, OpenAM-PSS680 automatically searches:
+Click **LOAD ROM** in the top bar or drop your ROM folder, `.bin`/`.rom`, or `.zip` directly onto the window. Startup also searches `<cwd>/roms/`, `<plugin>/roms/`, `<Documents>/OpenAM-PSS680/roms/`, and `<Downloads>/yamaha_pss680.zip`.
 
-1. `<cwd>/roms/` and `<cwd>/`
-2. `<plugin_or_executable>/roms/` (and up to 4 parent directories' `roms/` folders)
-3. `<Documents>/OpenAM-PSS680/roms/`
-4. `<Downloads>/yamaha_pss680.zip`
+## Emulated Hardware Architecture
 
-You can also click **LOAD ROMS** inside the plugin and select a folder, a `.bin`/`.rom` file inside your ROM folder, or `yamaha_pss680.zip`.
-
-## Emulated hardware architecture
-
-| Subsystem | Original silicon | Emulation details |
+| Subsystem | Original Silicon | Emulation Details |
 |---|---|---|
-| Main CPU | Yamaha YM3420BF ("OPU") embedded 65C02 (`emu/Cpu65c02.h/.cpp`) | WDC/Rockwell 65C02 core (all CMOS opcodes, `RMB`/`SMB`/`BBR`/`BBS`, accurate BCD, 65C02 `D`-clear on IRQ/NMI/BRK) running at ~1.833 MHz (`5.5 MHz / 3`). |
-| FM sound engine | YM3420BF 12-voice 2-op FM (`emu/Ym3420Opu.h/.cpp`) | 6 groups x 2 sub-voices at `57,291.67 Hz` (`5.5 MHz / 96`), all 4 hidden `SIN_TBL` waveforms (`Sine`, `Sin^2`, `Half-Sine`, `Half-Sine^2`), 6-bit EG rates, hardware EG pseudo-reverb (`$60/$68` bit 7), global LFO, and 18.5 kHz DAC reconstruction LPF. |
-| Hardware timers | 4x 12-bit YM3420 timers (`28,645.83 Hz`) | Clocked at `5.5 MHz / 192`; drives firmware Rhythm tempo (40-240 BPM, exact 120.00 BPM), Demo Song, Auto-Accompaniment, Vibrato ramp, and Portamento glide. |
-| PCM drum engine | Yamaha YM3419B ("RYP7") (`emu/Ym3419Ryp7.h/.cpp`) | 8-channel, 32-wave 12-bit and 8-bit PCM drum engine at `23,800 Hz` with 3-bit equal-power stereo panning and 5-bit logarithmic attenuation. |
-| Gate array and I/O | Yamaha XE415A0 (`$1800-$1811`, `emu/Pss680Board.h/.cpp`) | 16 x 16 KB ROM bank switching (`$1800`), 10x8 front-panel switch matrix (`$1801-$1802`), 12-register 7-segment and LED latches (`$1803-$180E`), and 7-bit Pitch Bend ADC (`$1810`). |
-| Memory and NVRAM | 256 KB ROM + 8 KB TC5565 SRAM | Full banked program/voice/style ROM plus 8 KB battery-backed SRAM persisted in DAW plugin state (Custom Voice Banks 1-5, Song Memory, and Custom Drummer). |
-| MIDI UART and SysEx | 31,250 bps OPU UART (`$0320-$0328`) | Bidirectional MIDI In/Out with Yamaha PSS-680 SysEx Format 00 (`F0 43 76 00 ... F7`, 72 bytes) receive and 13,161-byte full Bulk Dump transmit. |
-| Stereo chorus | Analog BBD stereo chorus (`dsp/StereoChorus.h/.cpp`) | Toggled in real time by OPU Port D bit 0 (`$031B & 0x01`) whenever the firmware enables or disables Stereo Chorus. |
+| Main CPU | Yamaha YM3420BF ("OPU") embedded 65C02 (`emu/Cpu65c02.{h,cpp}`) | WDC/Rockwell 65C02 core (all CMOS opcodes, `RMB`/`SMB`/`BBR`/`BBS`, accurate BCD, `D`-clear on IRQ/NMI/BRK) at ~1.833 MHz (`5.5 MHz / 3`). |
+| FM Sound Engine | YM3420BF 12-voice 2-op FM (`emu/Ym3420Opu.{h,cpp}`) | 6 groups x 2 sub-voices at `57,291.67 Hz` (`5.5 MHz / 96`), all 4 `SIN_TBL` waveforms (`Sine`, `Sin^2`, `Half-Sine`, `Half-Sine^2`), signed `DT1` (`-7..+7`), `DT2` (`+600c` on `$A0/$A8 b6`), 6-bit EG rates, EG pseudo-reverb, precomputed LFO phase increment, and 18.5 kHz DAC LPF. |
+| Standalone FM Engine | Direct silicon driver (`emu/Pss680StandaloneFm.{h,cpp}`) | Drives `Ym3420Opu` + `StereoChorus` directly from 33-byte Format `00H` patches with zero ROMs (`LKS HI/LO`, `DT2`, `VDT`, `SRR`, Portamento, Duet, Pitch Bend `1-12 ST`, `CC 1` Mod Wheel, `CC 64/65/121`, synthesized fallback percussion). |
+| PCM Drum Engine | Yamaha YM3419B ("RYP7") (`emu/Ym3419Ryp7.{h,cpp}`) | 8-channel, 32-wave 12-bit/8-bit PCM drum engine at `23,800 Hz`, `$1002 b6` half-speed support, 3-bit equal-power stereo panning, and 5-bit logarithmic attenuation. |
+| Gate Array & I/O | Yamaha XE415A0 (`$1800-$1811`, `emu/Pss680Board.{h,cpp}`) | 16 x 16 KB ROM bank switching (`$1800`), 10x8 front-panel switch matrix (`$1801-$1802`), 12-register 7-segment and LED latches (`$1803-$180E`), and 7-bit Pitch Bend ADC (`$1810`). |
+| MIDI UART & SysEx | 31,250 bps OPU UART (`$0320-$0328`) | 32 KB TX/RX SysEx buffers supporting 72-byte Format `00H` voices, `.mid` SysEx extraction, `.zip` patch packs, and full 12-frame `~13,161-13,190 B` Bulk Dumps (`00H`/`01H`/`02H`/`03H`). |
+| Stereo Chorus | Analog stereo chorus (`dsp/StereoChorus.{h,cpp}`) | **Estimated:** BBD/analog stereo chorus stage modeled from hardware listening and `$031B` Port D bit 0 switching (exact component-level chorus IC schematic awaits PSS-680 Service Manual confirmation). |
 
-## Front panel and DAW integration
+## Hardware Faceplate & Collapsible Full FM Editor
 
-- 100 factory FM voices (`00 Synth Brass` through `99 Sine Wave`) and 100 accompaniment styles (`00 Rhythm & Blues 1` through `99 Fanfare`) read straight from Yamaha ROM tables, with clickable pop-up browsers and direct 0-9 keypad entry.
-- Six front-panel Digital Synthesizer controls (`Spectrum`, `Decay`, `Frequency`, `Total Level`, `Feedback`, `Mod Level`) with Custom Voice Banks `B1-B5` + `STORE`, plus the Deep FM SysEx Matrix view exposing hidden YM3420 parameters (`SIN_TBL` 0-3, `DT1`, `D1R`, `D2R`, `RR`, `FB`, `PMS`) transmitted via native 72-byte Yamaha Format 00 SysEx messages.
-- Eight hand percussion drum pads across 4 sets (A-D) covering all 32 ROM PCM drum waves, plus Rhythm Auto-Accompaniment (`Normal`, `Single Finger`, `Fingered`, `Intro/Ending`, `Fill-In 1-3`, `Synchro Start`, orchestration mutes, and the built-in Demo Song).
-- All 6 hardware effects: `Vibrato`, `Sustain`, `Reverb` (YM3420 EG pseudo-reverb), `Portamento`, `Stereo Chorus` (`$031B` Port D switch), and `Duet` (auto-harmony).
-- Playable 61-key C2-C7 keybed (mouse glissando, DAW MIDI, QWERTY `Z-M` / `Q-P`, `[` / `]` octave shift), spring-return Pitch Bend wheel (`$1810` ADC), `.syx` import/export, Bulk Dump, and full 8 KB NVRAM DAW state persistence.
+- **1988 Yamaha PortaSound PSS-680 Faceplate (`1440 x 720`):** Matte-charcoal polystyrene chassis with twin 8-slat stepped speakers, complete top printed 100-Voice (`00 Synth Brass` - `99 Sine Wave`) and 100-Style (`00 Rhythm & Blues 1` - `99 Barbershop Quartet`) tables, 2-Op FM flowchart, `MIDI OUT CHANNEL` chart, vertical `POWER`/`VOLUME` sliders, `AUTO ACCOMPANIMENT`, `SONG MEMORY`, `EFFECT` (`Vibrato`, `Sustain`, `Reverb`, `Portamento`, `Stereo Chorus`, `Duet`), recessed dual GaAsP red 7-segment display (`00` + `120`) with 3-tier optical bloom, `VOICE/STYLE SELECT`, `DIGITAL SYNTHESIZER` (`B1-B5`, `STORE`, `[0][1]..[8]`), `PARAMETER CHANGE` (`TEMPO`, `[9]`, `[a]`, `[b]`), `MIDI` (`[c]`, `[d]`, `[E]`), golden `DEMO`, 61 mid-size mini-keys (`C1-C6`, 19-key `C1-F#2` Auto Accompaniment split), and the iconic lower-front apron with 13 uniformly powder-blue square rubber pads (`5 RHYTHM CONTROL` + `8 HAND PERCUSSION` across Sets `A-D`).
+- **PortaSound Pitch Bend & Companion Modulation Wheels:** Left-cheek finely serrated spring-return `PITCH BEND` wheel paired beside a matching latching `MODULATION` (`CC 1`) wheel with bidirectional host sync and `CC 121` reset.
+- **Collapsible Full FM Parameter Editor Deck (`EDITOR` pill, `1440 x 1220`):** Exposes every 33-byte `YM3420BF` parameter across Operator 1 (Modulator), Operator 2 (Carrier), FM Global & LFO, Hardware Effects & Mixer, interactive ADSDR envelope graphs, live stereo oscilloscope, 12-voice FM meter, 8-channel PCM monitor, and WAV/MIDI drag exporters.
+- **Unified Right-Click / Alt-Click Parameter Menu:** Right-click or Alt-click any parameter control for `"Lock Param"`, `"CC Assignment"`, and `"Value"` (plus DAW-friendly 1:1 automation gestures, A/B compare, Undo/Redo, and 3-stereo multi-out buses).
 
 ## Screenshots
 
-Deep FM SysEx Matrix unlocking hidden YM3420 operator parameters (`SIN_TBL`, `DT1`, `D1R`, `D2R`, `RR`, `FB`, `PMS`):
+Collapsible Full FM Parameter Editor Deck (`EDITOR` expanded):
 
-![OpenAM-PSS680 Deep FM SysEx editor](docs/screenshots/deep_fm_editor.png)
+![OpenAM-PSS680 expanded Full FM Parameter Editor](docs/screenshots/editor_expanded.png)
 
-Rhythm auto-accompaniment, Single Finger Auto-Bass-Chord, and Hand Percussion Pads (Set B Rock/Electronic):
+Digital Synthesizer Bank Edit mode (`b1` / `607`) with live 3-tier red optical bloom and full 33-byte FM access:
 
-![OpenAM-PSS680 rhythm and hand percussion pads](docs/screenshots/rhythm_drums.png)
+![OpenAM-PSS680 Digital Synthesizer Edit mode](docs/screenshots/synth_edit.png)
 
-## Hardware verification
+See [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) for headless render options.
 
-Verified by four automated headless test suites (`test_65c02`, `test_chips`, `test_pss680_hw`, `test_deep_verify`):
+## Building from Source
 
-| Verification check | Measured result |
-|---|---|
-| 65C02 CPU opcode and BCD suite (`test_65c02`) | All CMOS + Rockwell bit ops, BCD, IRQ/NMI/BRK pass |
-| YM3419B 32-wave PCM decoding (`XE405B00`) | 32/32 waves bit-exact against reference dumps (`w00=1311`, `w01=3599`, `w05=22047`) |
-| Multi-sample-rate tuning (44.1 / 48 / 88.2 / 96 kHz) | A4 = `440.04 - 440.06 Hz` (+0.16c to +0.22c) across all 4 rates |
-| All 100 factory FM voices (`00-99`) | 100/100 audible, peak `0.3018`, 0 silent, 0 clipping, 0 NaN |
-| All 6 hardware effects | Vibrato (`0.19 -> 1.73 Hz`), Sustain (`9x` tail), Reverb (YM3420 EG tail), Portamento (`298 -> 415 -> 523 Hz`), Stereo Chorus (`$031B` L-R diff), Duet (`5 -> 6` voices) |
-| Hidden `SIN_TBL` waveforms via SysEx Format 00 | Harmonic ratios: Sine `0.005`, Sin^2 `0.205`, Half `0.425`, Half^2 `0.784` |
-| Hardware MIDI SysEx Bulk Dump (UART TX) | 13,161 bytes / 12 valid Yamaha SysEx frames (5/5 Format-00 banks + songs) |
-| 8 KB TC5565 NVRAM persistence | Custom Voice Banks preserved across cold/warm reboot |
-| Real-time CPU load (8-note chord + Rhythm + Chorus + Reverb) | 2.29% of 1 CPU core @ 48 kHz (~44x realtime) |
-
-## Building from source
-
-Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux (override via `-DPSS680_FORMATS=...`). JUCE 8.0.9 is fetched from GitHub unless `-DPSS680_JUCE_DIR=/path/to/JUCE` is set.
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3, CLAP, and Standalone, plus AU on macOS (`arm64;x86_64` Universal) and LV2 on Linux. JUCE 8.0.9 is fetched from GitHub unless `-DPSS680_JUCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
 On Windows with LLVM `clang-cl`, Ninja, and `xwin`:
 
 ```powershell
-.\build.ps1
+.\build.ps1 -RunTests
 ```
 
-Outputs are written under `build/OpenAMPSS680_artefacts/Release/` (`VST3/OpenAM-PSS680.vst3`, `AU/OpenAM-PSS680.component` on macOS, `LV2/OpenAM-PSS680.lv2` on Linux, and `Standalone/OpenAM-PSS680`).
-
-### Running tests
+### Pure C++17 Automated Test Suites
 
 ```bash
-./build/test_65c02
-./build/test_chips
-./build/test_pss680_hw
-./build/test_deep_verify
+./build/test_65c02         # 65C02 CMOS + Rockwell opcodes, BCD, IRQ/NMI/BRK
+./build/test_chips         # YM3420BF OPU + YM3419B RYP7 silicon unit tests
+./build/test_pss680_sysex  # 259-voice Format 00H round-trip, 13,190 B Bulk Dump, .mid/.zip
+./build/test_pss680_params # Verbatim 100 Voices/Styles/32 Drums, signed DT1, button map
+./build/test_pss680_fm     # 259-voice audio sweep @ 44.1/48/96 kHz, DT2, RYP7 half-speed, state safety
 ```
 
-## License
+## License & Attribution
 
-Licensed under the [MIT License](LICENSE). Yamaha and PortaSound are trademarks of Yamaha Corporation and are used solely for factual reference.
+- Core emulation and UI source code: [MIT License](LICENSE).
+- Shared commercial suite headers (`cmake/OpenAMSuite.cmake`, `src/suite/*.h`): Mozilla Public License 2.0 (`MPL-2.0`).
+- Embedded UI fonts (`fonts/OFL-*.txt`): SIL Open Font License 1.1 (`Archivo`, `JetBrains Mono`, `Michroma`).
+- Pre-bundled community and historical `.syx` banks (`presets/`): excluded from the MIT/MPL code grants; see [presets/README.md](presets/README.md) for full upstream attribution.
+- Yamaha and PortaSound are trademarks of Yamaha Corporation and are used solely for factual historical reference (build with `-DPSS680_TRADEMARK_FREE=ON` to swap silkscreen marks to `OpenAM`).

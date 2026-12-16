@@ -356,10 +356,11 @@ public:
     bool applyMenuItem(juce::StringRef id, int selection, int firstId = 10000)
     {
         if (selection == firstId - 1) {
-            if (isLearning(id))
+            if (isLearning(id)) {
                 cancelLearn();
-            else
-                startLearn(id);
+                return true;
+            }
+            startLearn(id);
             return true;
         }
         if (selection < firstId || selection > firstId + 128)
@@ -523,9 +524,15 @@ public:
             true);
     }
 
-    void showMenu(juce::String id, juce::Component &anchor)
+    // Strict unified 3-item menu: "Lock Param", "CC Assignment", "Value" (zero padlocks).
+    void showMenu(juce::String id, juce::Component &anchor,
+                  juce::LookAndFeel *customLaf = nullptr,
+                  juce::Rectangle<int> targetScreenArea = {},
+                  std::function<void()> onDismissed = {})
     {
         juce::PopupMenu menu;
+        if (customLaf != nullptr)
+            menu.setLookAndFeel(customLaf);
         addLockMenuItem(menu, id, 1);
 
         juce::PopupMenu ccSub;
@@ -537,40 +544,44 @@ public:
         addValueMenuItems(valSub, id, vals, 20000);
         menu.addSubMenu("Value", valSub);
 
-        menu.addSeparator();
-        menu.addItem(2, "Reset to Default");
-        menu.addItem(3, "Enter Value...");
-        menu.addItem(4, "Copy Value");
-        menu.addItem(5, "Paste Value", hasCopiedNorm_);
+        auto opts = juce::PopupMenu::Options().withDeletionCheck(anchor);
+        if (!targetScreenArea.isEmpty())
+            opts = opts.withTargetScreenArea(targetScreenArea);
+        if (targetScreenArea.isEmpty())
+            opts = opts.withTargetComponent(&anchor);
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+        menu.showMenuAsync(opts,
             [this, parameterId = std::move(id), values = std::move(vals),
+             dismissCb = std::move(onDismissed),
              safe = juce::Component::SafePointer<juce::Component>(&anchor)](int selection) {
+                if (dismissCb)
+                    dismissCb();
                 if (safe == nullptr || selection == 0)
                     return;
                 if (applyLockMenuItem(parameterId, selection, 1))
                     return;
-                if (selection == 2) { resetParamToDefault(parameterId); return; }
-                if (selection == 3) { promptDirectValueEntry(parameterId, *safe); return; }
-                if (selection == 4) { copyParamValue(parameterId); return; }
-                if (selection == 5) { pasteParamValue(parameterId); return; }
                 if (!applyMenuItem(parameterId, selection, 10000))
                     applyValueMenuItem(parameterId, selection, values, 20000);
             });
     }
 
-    void showMenu(std::vector<juce::String> ids, juce::Component &anchor)
+    void showMenu(std::vector<juce::String> ids, juce::Component &anchor,
+                  juce::LookAndFeel *customLaf = nullptr,
+                  juce::Rectangle<int> targetScreenArea = {},
+                  std::function<void()> onDismissed = {})
     {
         if (ids.empty())
             return;
         if (ids.size() == 1) {
-            showMenu(std::move(ids.front()), anchor);
+            showMenu(std::move(ids.front()), anchor, customLaf, targetScreenArea, std::move(onDismissed));
             return;
         }
         juce::PopupMenu menu;
         juce::PopupMenu lockSub;
         juce::PopupMenu ccSub;
         juce::PopupMenu valSub;
+        if (customLaf != nullptr)
+            menu.setLookAndFeel(customLaf);
         std::vector<std::vector<float>> valueItems(ids.size());
         for (size_t i = 0; i < ids.size(); ++i) {
             const auto *entry = find(ids[i]);
@@ -588,9 +599,19 @@ public:
         menu.addSubMenu("Lock Param", lockSub);
         menu.addSubMenu("CC Assignment", ccSub);
         menu.addSubMenu("Value", valSub);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+
+        auto opts = juce::PopupMenu::Options().withDeletionCheck(anchor);
+        if (!targetScreenArea.isEmpty())
+            opts = opts.withTargetScreenArea(targetScreenArea);
+        if (targetScreenArea.isEmpty())
+            opts = opts.withTargetComponent(&anchor);
+
+        menu.showMenuAsync(opts,
             [this, paramIds = std::move(ids), values = std::move(valueItems),
+             dismissCb = std::move(onDismissed),
              safe = juce::Component::SafePointer<juce::Component>(&anchor)](int selection) {
+                if (dismissCb)
+                    dismissCb();
                 if (safe == nullptr || selection <= 0)
                     return;
                 if (selection >= 20000) {
