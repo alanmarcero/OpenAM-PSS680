@@ -99,8 +99,8 @@ void Pss680Board::reset(bool clearNvram) {
     panelMatrix_.fill(0);
     activePulses_.clear();
 
-    midiRxFifo_.clear();
-    midiTxFifo_.clear();
+    midiRxHead_ = midiRxTail_ = 0;
+    midiTxHead_ = midiTxTail_ = 0;
     uartRxByte_ = 0;
     uartRxReady_ = false;
     uartCtrl_ = 0x1A;
@@ -276,14 +276,17 @@ void Pss680Board::busWrite(uint16_t addr, uint8_t val) {
                 uartCtrl_ = val;
                 updateIrqLine();
                 break;
-            case 0x0328:
-                // MIDI UART TX byte @ 31,250 bps (320 us = ~18 FM samples)
-                if (midiTxFifo_.size() < 32768) {
-                    midiTxFifo_.push_back(val);
+            case 0x0328: {
+                // MIDI UART TX byte @ 31,250 bps (or 1 FM sample in Turbo mode)
+                const size_t next = (midiTxHead_ + 1) & (kMidiRingCap - 1);
+                if (next != midiTxTail_) {
+                    midiTxRing_[midiTxHead_] = val;
+                    midiTxHead_ = next;
                 }
-                uartTxTimer_ = 18;
+                uartTxTimer_ = turboMidi_ ? 1 : 18;
                 updateIrqLine();
                 break;
+            }
             default:
                 break;
         }
@@ -347,11 +350,11 @@ void Pss680Board::stepFmSample() {
     if (uartRxTimer_ > 0) {
         --uartRxTimer_;
     }
-    if (!uartRxReady_ && uartRxTimer_ == 0 && !midiRxFifo_.empty()) {
-        uartRxByte_ = midiRxFifo_.front();
-        midiRxFifo_.pop_front();
+    if (!uartRxReady_ && uartRxTimer_ == 0 && midiRxHead_ != midiRxTail_) {
+        uartRxByte_ = midiRxRing_[midiRxTail_];
+        midiRxTail_ = (midiRxTail_ + 1) & (kMidiRingCap - 1);
         uartRxReady_ = true;
-        uartRxTimer_ = 18;
+        uartRxTimer_ = turboMidi_ ? 1 : 18;
     }
 
     // Run 65C02 CPU for 1 FM sample period (~32 CPU cycles @ 1.833 MHz)
@@ -368,15 +371,33 @@ void Pss680Board::stepFmSample() {
 }
 
 void Pss680Board::renderAudio(float* outL, float* outR, int numSamples) {
-    if (!romsLoaded_) {
-        if (outL) std::memset(outL, 0, size_t(numSamples) * sizeof(float));
-        if (outR) std::memset(outR, 0, size_t(numSamples) * sizeof(float));
+    renderAudioMulti(outL, outR, nullptr, nullptr, nullptr, nullptr, numSamples);
+}
+
+void Pss680Board::renderAudioMulti(float* mainL, float* mainR,
+                                   float* fmOutL, float* fmOutR,
+                                   float* drumOutL, float* drumOutR,
+                                   int numSamples) {
+    if (!romsLoaded_ || numSamples <= 0) {
+        const size_t bytes = size_t(std::max(0, numSamples)) * sizeof(float);
+        if (mainL) std::memset(mainL, 0, bytes);
+        if (mainR) std::memset(mainR, 0, bytes);
+        if (fmOutL) std::memset(fmOutL, 0, bytes);
+        if (fmOutR) std::memset(fmOutR, 0, bytes);
+        if (drumOutL) std::memset(drumOutL, 0, bytes);
+        if (drumOutR) std::memset(drumOutR, 0, bytes);
         return;
     }
 
     const double fmStep = Ym3420Opu::kSampleRate / hostSampleRate_;
     float blockPeakL = 0.0f;
     float blockPeakR = 0.0f;
+
+    auto softLimit = [](float x) -> float {
+        if (x > 0.88f)  return 0.88f + 0.12f * std::tanh((x - 0.88f) * 4.0f);
+        if (x < -0.88f) return -0.88f + 0.12f * std::tanh((x + 0.88f) * 4.0f);
+        return x;
+    };
 
     for (int i = 0; i < numSamples; ++i) {
         fmPhaseAccum_ += fmStep;
@@ -385,38 +406,29 @@ void Pss680Board::renderAudio(float* outL, float* outR, int numSamples) {
             stepFmSample();
         }
 
-        // Interpolate YM3420 FM sample to host sample rate
         float frac = static_cast<float>(fmPhaseAccum_);
         float fmMono = fmPrevSample_ + (fmCurrSample_ - fmPrevSample_) * frac;
 
-        // Pass mono YM3420 FM bus through hardware-switched Analog Stereo Chorus ($031B bit 0)
         float fmL = 0.0f, fmR = 0.0f;
         chorus_.processSample(fmMono, fmL, fmR);
 
-        // Mix stereo YM3419B (RYP7) PCM drum bus
         float drumL = 0.0f, drumR = 0.0f;
         ryp7_.clockSample(hostSampleRate_, drumL, drumR);
 
-        float sL = fmL + drumL;
-        float sR = fmR + drumR;
+        float sL = softLimit(fmL + drumL);
+        float sR = softLimit(fmR + drumR);
 
-        // Gentle analog output soft-clipper headroom protection (preserves linear dynamics up to ±0.88)
-        auto softLimit = [](float x) -> float {
-            if (x > 0.88f)  return 0.88f + 0.12f * std::tanh((x - 0.88f) * 4.0f);
-            if (x < -0.88f) return -0.88f + 0.12f * std::tanh((x + 0.88f) * 4.0f);
-            return x;
-        };
-        sL = softLimit(sL);
-        sR = softLimit(sR);
-
-        if (outL) outL[i] = sL;
-        if (outR) outR[i] = sR;
+        if (mainL) mainL[i] = sL;
+        if (mainR) mainR[i] = sR;
+        if (fmOutL) fmOutL[i] = softLimit(fmL);
+        if (fmOutR) fmOutR[i] = softLimit(fmR);
+        if (drumOutL) drumOutL[i] = softLimit(drumL);
+        if (drumOutR) drumOutR[i] = softLimit(drumR);
 
         blockPeakL = std::max(blockPeakL, std::abs(sL));
         blockPeakR = std::max(blockPeakR, std::abs(sR));
     }
 
-    // Smooth peak meter decay
     meterPeakL_ = std::max(blockPeakL, meterPeakL_ * 0.88f);
     meterPeakR_ = std::max(blockPeakR, meterPeakR_ * 0.88f);
 }
@@ -424,8 +436,10 @@ void Pss680Board::renderAudio(float* outL, float* outR, int numSamples) {
 // ---- Hardware Inputs ----
 
 void Pss680Board::sendMidiByte(uint8_t byte) {
-    if (midiRxFifo_.size() < 32768) {
-        midiRxFifo_.push_back(byte);
+    const size_t next = (midiRxHead_ + 1) & (kMidiRingCap - 1);
+    if (next != midiRxTail_) {
+        midiRxRing_[midiRxHead_] = byte;
+        midiRxHead_ = next;
     }
 }
 
@@ -437,9 +451,9 @@ void Pss680Board::sendMidiMessage(const uint8_t* data, size_t len) {
 }
 
 bool Pss680Board::popMidiOutByte(uint8_t& outByte) {
-    if (midiTxFifo_.empty()) return false;
-    outByte = midiTxFifo_.front();
-    midiTxFifo_.pop_front();
+    if (midiTxHead_ == midiTxTail_) return false;
+    outByte = midiTxRing_[midiTxTail_];
+    midiTxTail_ = (midiTxTail_ + 1) & (kMidiRingCap - 1);
     return true;
 }
 
@@ -851,6 +865,33 @@ Pss680Board::PanelState Pss680Board::getPanelState() const {
     }
 
     return st;
+}
+
+std::vector<uint8_t> Pss680Board::saveLiveEditState() const {
+    // 8192B TC5565 SRAM + 512B internal RAM + 12B dispRegs + 1B portD + 1B romBank + 1B pitchBendAdc = 8719 bytes
+    std::vector<uint8_t> out;
+    out.reserve(kSramSize + internalRam_.size() + dispRegs_.size() + 3);
+    out.insert(out.end(), sram_.begin(), sram_.end());
+    out.insert(out.end(), internalRam_.begin(), internalRam_.end());
+    out.insert(out.end(), dispRegs_.begin(), dispRegs_.end());
+    out.push_back(portD_);
+    out.push_back(romBank_);
+    out.push_back(pitchBendAdc_);
+    return out;
+}
+
+bool Pss680Board::loadLiveEditState(const uint8_t* data, size_t size) {
+    const size_t expected = kSramSize + internalRam_.size() + dispRegs_.size() + 3;
+    if (!data || size != expected) return false;
+    size_t off = 0;
+    std::memcpy(sram_.data(), data + off, kSramSize); off += kSramSize;
+    std::memcpy(internalRam_.data(), data + off, internalRam_.size()); off += internalRam_.size();
+    std::memcpy(dispRegs_.data(), data + off, dispRegs_.size()); off += dispRegs_.size();
+    portD_ = data[off++];
+    chorus_.setEnabled((portD_ & 0x01u) != 0);
+    romBank_ = data[off++] & 0x0Fu;
+    pitchBendAdc_ = data[off++] & 0x7Fu;
+    return true;
 }
 
 } // namespace pss680

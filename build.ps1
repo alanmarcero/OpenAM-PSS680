@@ -1,7 +1,9 @@
 param(
     [string]$Target = "",
     [switch]$PluginOnly,
-    [switch]$TestsOnly
+    [switch]$TestsOnly,
+    [string]$AsioSdkDir = "",
+    [string]$ClapDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,7 +16,7 @@ $env:CXX = "C:/Program Files/LLVM/bin/clang-cl.exe"
 $env:RC = "C:/Program Files/LLVM/bin/llvm-rc.exe"
 $env:LDFLAGS = "/NODEFAULTLIB:msvcrtd.lib /DEFAULTLIB:msvcrt.lib"
 
-$juceLocal = "C:/Users/Alan/Development/OpenAM-SP/build/_deps/juce-src"
+$juceLocal = if ($env:PSS680_JUCE_DIR) { $env:PSS680_JUCE_DIR } else { "C:/Users/Alan/Development/OpenAM-SP/build/_deps/juce-src" }
 $buildPlugin = if ($TestsOnly) { "OFF" } else { "ON" }
 
 $cmakeArgs = @(
@@ -35,6 +37,12 @@ $cmakeArgs = @(
 )
 if ((Test-Path $juceLocal) -and (-not $TestsOnly)) {
     $cmakeArgs += "-DPSS680_JUCE_DIR=$juceLocal"
+}
+if ($AsioSdkDir -ne "") {
+    $cmakeArgs += "-DOPENAM_ASIO_SDK_DIR=$AsioSdkDir"
+}
+if ($ClapDir -ne "") {
+    $cmakeArgs += "-DOPENAM_CLAP_DIR=$ClapDir"
 }
 
 & cmake @cmakeArgs

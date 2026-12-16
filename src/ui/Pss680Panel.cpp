@@ -86,7 +86,7 @@ const juce::Rectangle<float> kBay4Meters (1056,380, 370, 134);
 } // namespace
 
 Pss680Panel::Pss680Panel(OpenAmPss680Processor& proc) : proc_(proc) {
-    setWantsKeyboardFocus(true);
+    setWantsKeyboardFocus(false);
     setOpaque(true);
     rebuildLayoutZones();
     refreshSnapshot();
@@ -97,8 +97,20 @@ Pss680Panel::~Pss680Panel() {
     stopTimer();
 }
 
+void Pss680Panel::setInjectedSnapshot(const OpenAmPss680Processor::UiSnapshot& snap, bool enabled) {
+    injectedSnap_ = snap;
+    injectedMode_ = enabled;
+    refreshSnapshot();
+    repaint();
+}
+
+void Pss680Panel::setQwertyCaptureEnabled(bool enabled) {
+    qwertyEnabled_ = enabled;
+    setWantsKeyboardFocus(enabled);
+}
+
 void Pss680Panel::refreshSnapshot() {
-    snap_ = proc_.getUiSnapshot();
+    snap_ = injectedMode_ ? injectedSnap_ : proc_.getUiSnapshot();
 }
 
 void Pss680Panel::timerCallback() {
@@ -1332,16 +1344,26 @@ int Pss680Panel::hitTestKeyboard(juce::Point<float> pt) const {
 }
 
 void Pss680Panel::mouseDown(const juce::MouseEvent& e) {
-    grabKeyboardFocus();
+    if (qwertyEnabled_) grabKeyboardFocus();
     auto pt = toLogical(e.position);
 
     if (masterKnobRect_.expanded(6.0f).contains(pt)) {
+        if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+            proc_.midiCc().showMenu("master_volume", *this);
+            return;
+        }
+        proc_.uiBeginParamGesture("master_volume");
         draggingMaster_ = true;
         dragStartY_ = pt.y;
         dragStartMaster_ = snap_.masterVolume;
         return;
     }
     if (pitchWheelRect_.contains(pt)) {
+        if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+            proc_.midiCc().showMenu("pitch_bend", *this);
+            return;
+        }
+        proc_.uiBeginParamGesture("pitch_bend");
         draggingPitch_ = true;
         float norm = -((pt.y - pitchWheelRect_.getCentreY()) / (pitchWheelRect_.getHeight() * 0.38f));
         proc_.uiSetPitchBend(norm);
@@ -1382,8 +1404,9 @@ void Pss680Panel::mouseDown(const juce::MouseEvent& e) {
 
 void Pss680Panel::mouseDrag(const juce::MouseEvent& e) {
     auto pt = toLogical(e.position);
+    const float fineScale = e.mods.isShiftDown() ? 0.25f : 1.0f;
     if (draggingMaster_) {
-        float delta = (dragStartY_ - pt.y) / 110.0f;
+        float delta = ((dragStartY_ - pt.y) / 110.0f) * fineScale;
         proc_.uiSetMasterVolume(std::clamp(dragStartMaster_ + delta * 1.5f, 0.0f, 1.5f));
         return;
     }
@@ -1394,7 +1417,7 @@ void Pss680Panel::mouseDrag(const juce::MouseEvent& e) {
     }
     if (draggingDeepParam_ >= 0 && !kDeepParams[size_t(draggingDeepParam_)].isWaveform) {
         int maxV = kDeepParams[size_t(draggingDeepParam_)].maxVal;
-        float delta = (dragStartY_ - pt.y) / 120.0f;
+        float delta = ((dragStartY_ - pt.y) / 120.0f) * fineScale;
         int nextVal = std::clamp(dragStartDeepVal_ + int(std::lround(delta * float(maxV))), 0, maxV);
         writeDeepParamValue(draggingDeepParam_, nextVal);
         return;
@@ -1413,8 +1436,12 @@ void Pss680Panel::mouseUp(const juce::MouseEvent&) {
     if (draggingPitch_) {
         draggingPitch_ = false;
         proc_.uiSetPitchBend(0.0f);
+        proc_.uiEndParamGesture("pitch_bend");
     }
-    draggingMaster_ = false;
+    if (draggingMaster_) {
+        draggingMaster_ = false;
+        proc_.uiEndParamGesture("master_volume");
+    }
     draggingDeepParam_ = -1;
     if (heldMouseKey_ >= 0) {
         proc_.uiSetKeyboardKey(heldMouseKey_, false);
@@ -1422,10 +1449,46 @@ void Pss680Panel::mouseUp(const juce::MouseEvent&) {
     }
 }
 
+void Pss680Panel::mouseDoubleClick(const juce::MouseEvent& e) {
+    auto pt = toLogical(e.position);
+    if (masterKnobRect_.expanded(6.0f).contains(pt)) {
+        proc_.uiSetMasterVolume(0.90f);
+        return;
+    }
+    if (pitchWheelRect_.contains(pt)) {
+        proc_.uiSetPitchBend(0.0f);
+        return;
+    }
+    if (centerView_ == CenterView::DeepSynth) {
+        for (int i = 0; i < 18; ++i) {
+            if (deepParamRects_[size_t(i)].contains(pt)) {
+                writeDeepParamValue(i, kDeepParams[size_t(i)].isWaveform ? 0 : kDeepParams[size_t(i)].maxVal / 2);
+                return;
+            }
+        }
+    }
+}
+
 void Pss680Panel::mouseMove(const juce::MouseEvent& e) {
     auto pt = toLogical(e.position);
     std::string nextHover;
     int nextDeep = -1;
+
+    if (onHoverInfo) {
+        if (masterKnobRect_.expanded(6.0f).contains(pt)) {
+            auto& cc = proc_.midiCc();
+            onHoverInfo("Master Volume", juce::String(juce::roundToInt(snap_.masterVolume * 100.0f)) + "%",
+                        cc.assignment("master_volume"), cc.isLocked("master_volume"),
+                        cc.isLearning("master_volume"), "PSS-680 analog output level (double-click to reset)");
+        } else if (pitchWheelRect_.contains(pt)) {
+            auto& cc = proc_.midiCc();
+            onHoverInfo("Pitch Bend Wheel", juce::String::formatted("%+.0f%%", snap_.pitchBend * 100.0f),
+                        cc.assignment("pitch_bend"), cc.isLocked("pitch_bend"),
+                        cc.isLearning("pitch_bend"), "Gate Array $1810 ADC pitch bender");
+        } else {
+            onHoverInfo({}, {}, -1, false, false, {});
+        }
+    }
 
     if (centerView_ == CenterView::DeepSynth) {
         for (int i = 0; i < 18; ++i) {
@@ -1444,7 +1507,12 @@ void Pss680Panel::mouseMove(const juce::MouseEvent& e) {
     }
 }
 
+void Pss680Panel::mouseExit(const juce::MouseEvent&) {
+    if (onHoverInfo) onHoverInfo({}, {}, -1, false, false, {});
+}
+
 void Pss680Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (!scrollWheelEnabled_) return;
     if (std::abs(wheel.deltaY) < 0.01f) return;
     auto pt = toLogical(e.position);
     int step = (wheel.deltaY > 0.0f) ? +1 : -1;
@@ -1466,6 +1534,7 @@ void Pss680Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhe
 }
 
 bool Pss680Panel::keyPressed(const juce::KeyPress& key) {
+    if (!qwertyEnabled_) return false;
     int ch = std::toupper(key.getKeyCode());
     if (ch == '[') { qwertyOctaveOffset_ = std::max(-1, qwertyOctaveOffset_ - 1); repaint(); return true; }
     if (ch == ']') { qwertyOctaveOffset_ = std::min(2, qwertyOctaveOffset_ + 1); repaint(); return true; }
@@ -1480,6 +1549,7 @@ bool Pss680Panel::keyPressed(const juce::KeyPress& key) {
 }
 
 bool Pss680Panel::keyStateChanged(bool /*isKeyDown*/) {
+    if (!qwertyEnabled_) return false;
     for (int ch = 32; ch < 127; ++ch) {
         if (qwertyDown_[size_t(ch)] && !juce::KeyPress::isKeyCurrentlyDown(ch)) {
             qwertyDown_[size_t(ch)] = false;

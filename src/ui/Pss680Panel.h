@@ -39,14 +39,21 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
 
     void refreshSnapshot();
+    void setInjectedSnapshot(const OpenAmPss680Processor::UiSnapshot& snap, bool enabled);
+    void setQwertyCaptureEnabled(bool enabled);
+    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
     void setCenterView(CenterView v) { centerView_ = v; repaint(); }
     CenterView centerView() const { return centerView_; }
+
+    std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
 
 private:
     struct HitZone {
@@ -94,6 +101,10 @@ private:
 
     OpenAmPss680Processor& proc_;
     OpenAmPss680Processor::UiSnapshot snap_;
+    OpenAmPss680Processor::UiSnapshot injectedSnap_;
+    bool injectedMode_ = false;
+    bool qwertyEnabled_ = false;
+    bool scrollWheelEnabled_ = true;
     CenterView centerView_ = CenterView::Hardware;
 
     std::vector<HitZone> zones_;

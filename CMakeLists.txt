@@ -1,11 +1,8 @@
-# OpenAM-PSS680 — Hardware-Level Yamaha PortaSound PSS-680 Emulator (VST3 / Standalone)
+# OpenAM-PSS680 — Hardware-Level Yamaha PortaSound PSS-680 Emulator (VST3 / AU / LV2 / CLAP / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
-    if(NOT CMAKE_OSX_ARCHITECTURES)
-        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
-    endif()
 endif()
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -19,6 +16,10 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+include(CTest)
+enable_testing()
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/OpenAMSuite.cmake)
+
 # Pure C++17 hardware emulator + audio DSP core (zero JUCE dependency)
 add_library(pss680_core STATIC
     emu/Cpu65c02.cpp
@@ -27,10 +28,12 @@ add_library(pss680_core STATIC
     emu/Pss680Board.cpp
     emu/Pss680Names.cpp
     dsp/StereoChorus.cpp)
-target_include_directories(pss680_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 if(MSVC)
+    target_include_directories(pss680_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(pss680_core PRIVATE /O2 /W3)
 else()
+    # Avoid APFS case-insensitive shadowing of libc++ <version> by root VERSION file
+    target_compile_options(pss680_core PUBLIC -iquote "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_options(pss680_core PRIVATE -O3 -Wall -Wextra)
 endif()
 
@@ -39,15 +42,21 @@ option(PSS680_BUILD_TESTS "Build 65C02, YM3420/YM3419, and PSS-680 hardware test
 if(PSS680_BUILD_TESTS)
     add_executable(test_65c02 tests/test_65c02.cpp)
     target_link_libraries(test_65c02 PRIVATE pss680_core)
+    add_test(NAME pss680_cpu_65c02 COMMAND test_65c02)
 
     add_executable(test_chips tests/test_chips.cpp)
     target_link_libraries(test_chips PRIVATE pss680_core)
+    add_test(NAME pss680_chips COMMAND test_chips)
 
     add_executable(test_pss680_hw tests/test_pss680_hw.cpp)
     target_link_libraries(test_pss680_hw PRIVATE pss680_core)
 
     add_executable(test_deep_verify tests/test_deep_verify.cpp)
     target_link_libraries(test_deep_verify PRIVATE pss680_core)
+
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/yamaha_pss680_prog.bin" OR EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/xe416d00.bin")
+        add_test(NAME pss680_hw_rom_tests COMMAND test_pss680_hw)
+    endif()
 endif()
 
 option(PSS680_BUILD_PLUGIN "Build JUCE VST3 / Standalone plugin" ON)
@@ -87,7 +96,7 @@ if(PSS680_BUILD_PLUGIN)
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE
         IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         COPY_PLUGIN_AFTER_BUILD FALSE
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
@@ -100,7 +109,12 @@ if(PSS680_BUILD_PLUGIN)
         src/ui/Pss680Panel.cpp)
 
     target_sources(OpenAMPSS680 PRIVATE ${PSS680_PLUGIN_SOURCES})
-    target_include_directories(OpenAMPSS680 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} src)
+    target_include_directories(OpenAMPSS680 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    if(MSVC)
+        target_include_directories(OpenAMPSS680 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    else()
+        target_compile_options(OpenAMPSS680 PRIVATE -iquote "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
     target_compile_definitions(OpenAMPSS680 PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
@@ -111,14 +125,25 @@ if(PSS680_BUILD_PLUGIN)
         PRIVATE
             pss680_core
             juce::juce_audio_utils
+            juce::juce_gui_extra
         PUBLIC
             juce::juce_recommended_config_flags)
+
+    openam_configure_audio_drivers(OpenAMPSS680)
+    openam_attach_low_latency_standalone(OpenAMPSS680 "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+    openam_add_clap_target(OpenAMPSS680 "com.alanmarcero.openampss680" instrument synthesizer polyphonic stereo)
+    openam_sign_macos_bundles(OpenAMPSS680)
 
     option(PSS680_SNAPSHOT "Build headless UI screenshot and verification tool" ON)
     if(PSS680_SNAPSHOT)
         juce_add_console_app(OpenAmPss680Shot PRODUCT_NAME "OpenAmPss680Shot")
         target_sources(OpenAmPss680Shot PRIVATE tools/snapshot.cpp ${PSS680_PLUGIN_SOURCES})
-        target_include_directories(OpenAmPss680Shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} src)
+        target_include_directories(OpenAmPss680Shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        if(MSVC)
+            target_include_directories(OpenAmPss680Shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        else()
+            target_compile_options(OpenAmPss680Shot PRIVATE -iquote "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif()
         target_compile_definitions(OpenAmPss680Shot PRIVATE
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
@@ -131,6 +156,8 @@ if(PSS680_BUILD_PLUGIN)
         target_link_libraries(OpenAmPss680Shot PRIVATE
             pss680_core
             juce::juce_audio_utils
+            juce::juce_gui_extra
             juce::juce_recommended_config_flags)
+        add_test(NAME pss680_ui_suite_checks COMMAND OpenAmPss680Shot --verify-ui)
     endif()
 endif()
