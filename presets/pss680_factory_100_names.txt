@@ -1,0 +1,100 @@
+Synth Brass
+Jazz Organ
+Pipe Organ 1
+Piano 1
+Harpsichord 1
+Electric Piano 1
+Celesta
+Vibraphone
+Marimba 1
+Steel Drum 1
+Violin 1
+Cello
+Jazz Guitar
+Rock Guitar 1
+Wood Bass 1
+Trumpet
+Trombone
+Horn
+Soprano Sax
+Clarinet
+Flute
+Oboe
+Harmonica
+Whistle
+Music Box
+Honky-Tonk Piano
+Toy Piano
+Transistor Organ
+Tremolo Organ
+Small Church Organ
+Funky Clavi
+Accordion
+Glockenspiel
+Hawaiian Guitar
+Banjo
+Bowed Bass
+Acoustic Guitar
+Harp
+Picked Bass
+Slap Bass
+Ukulele
+Strings
+Alpenhorn
+Bagpipe
+Mute Trumpet
+Tenor Sax
+Jug
+Panflute
+Ice Block
+Reed Organ
+Electronic Organ
+Pipe Organ 2
+Piano 2
+Harpsichord 2
+Electric Piano 2
+Glass Celesta
+Bandoneon
+Street Organ
+Synth Bass
+Marimba 2
+Steel Drum 2
+Chimes
+Tubular Bells
+Hand Bell
+Carillon
+Synth Tom
+Timpani
+Violin 2
+Rock Guitar 2
+Tremolo Guitar
+Rock Guitar 3
+Pedal Steel Guitar
+12String Guitar
+Classic Guitar
+Mandolin
+Sitar
+Koto
+Shamisen
+Jamisen
+Mute Bass
+Electric Bass
+Wood Bass 2
+Electric Trumpet
+Wow Trumpet
+Tuba
+Alto Sax
+Bass Clarinet
+Bassoon
+Recorder
+Ocarina
+Piccolo
+Samba Whistle
+Brass Ensemble
+Woodwind Ensemble
+Human Voice 1
+Human Voice 2
+Human Chorus
+Kazoo
+Musical Saw
+Sine Wave

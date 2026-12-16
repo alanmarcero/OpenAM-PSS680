@@ -2,6 +2,7 @@ param(
     [string]$Target = "",
     [switch]$PluginOnly,
     [switch]$TestsOnly,
+    [switch]$RunTests,
     [string]$AsioSdkDir = "",
     [string]$ClapDir = ""
 )
@@ -18,6 +19,7 @@ $env:LDFLAGS = "/NODEFAULTLIB:msvcrtd.lib /DEFAULTLIB:msvcrt.lib"
 
 $juceLocal = if ($env:PSS680_JUCE_DIR) { $env:PSS680_JUCE_DIR } else { "C:/Users/Alan/Development/OpenAM-SP/build/_deps/juce-src" }
 $buildPlugin = if ($TestsOnly) { "OFF" } else { "ON" }
+$buildTests = if ($PluginOnly) { "OFF" } else { "ON" }
 
 $cmakeArgs = @(
     "-B", "build",
@@ -33,7 +35,8 @@ $cmakeArgs = @(
     "-DCMAKE_EXE_LINKER_FLAGS=/machine:x64 /NODEFAULTLIB:msvcrtd.lib /DEFAULTLIB:msvcrt.lib",
     "-DCMAKE_SHARED_LINKER_FLAGS=/machine:x64 /NODEFAULTLIB:msvcrtd.lib /DEFAULTLIB:msvcrt.lib",
     "-DCMAKE_MODULE_LINKER_FLAGS=/machine:x64 /NODEFAULTLIB:msvcrtd.lib /DEFAULTLIB:msvcrt.lib",
-    "-DPSS680_BUILD_PLUGIN=$buildPlugin"
+    "-DPSS680_BUILD_PLUGIN=$buildPlugin",
+    "-DPSS680_BUILD_TESTS=$buildTests"
 )
 if ((Test-Path $juceLocal) -and (-not $TestsOnly)) {
     $cmakeArgs += "-DPSS680_JUCE_DIR=$juceLocal"
@@ -50,7 +53,15 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if ($Target -ne "") {
     & cmake --build build --target $Target
+} elseif ($TestsOnly) {
+    & cmake --build build --target test_65c02 test_chips test_pss680_sysex test_pss680_params test_pss680_fm
 } else {
     & cmake --build build
 }
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+if ($RunTests -or $TestsOnly) {
+    & ctest --test-dir build --output-on-failure
+    exit $LASTEXITCODE
+}
+exit 0

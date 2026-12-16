@@ -4,6 +4,7 @@ roms/
 *.bin
 *.rom
 *.syx
+!presets/*.syx
 *.wav
 *.user
 .vs/

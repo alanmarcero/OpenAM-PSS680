@@ -266,7 +266,7 @@ int main() {
         std::printf("  selectStyleNumber(42): L='%s' style=%u (%s) styleLed=%d\n",
                     stStyle.leftDisplay.c_str(), stStyle.currentStyle, styleName(stStyle.currentStyle), stStyle.styleModeLed);
         check(stStyle.currentStyle == 42 && stStyle.leftDisplay == "42" && stStyle.styleModeLed,
-              "Real front-panel STYLE + keypad selects Style 42 (Jazz Rock)");
+              "Real front-panel STYLE + keypad selects Style 42 (Shuffle)");
         b2.pressVoiceMode();
         pumpMs(b2, 100);
 

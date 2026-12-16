@@ -1,0 +1,226 @@
+# Builds OpenAM-PSS680 for Windows (VST3, CLAP, Standalone .exe), macOS (VST3, AU, CLAP, Standalone .app + .pkg; Universal arm64+x86_64),
+# and Linux (VST3, LV2, CLAP, Standalone). Uploads release archives when a v* tag or GitHub Release is published.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: macOS runner image
+        default: macos-15
+      only_mac:
+        description: Build macOS only
+        type: boolean
+        default: false
+      release_tag:
+        description: Target release tag (e.g. v2.0.0)
+        default: ''
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+env:
+  LINUX_DEPS: >-
+    libasound2-dev libjack-jackd2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev
+    libxcomposite-dev libxrender-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev xvfb
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.only_mac && '-mac' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      mac: ${{ steps.m.outputs.mac }}
+    steps:
+      - id: m
+        shell: bash
+        env:
+          MAC_RUNNER: ${{ inputs.mac_runner || 'macos-15' }}
+          ONLY_MAC: ${{ inputs.only_mac && 'true' || 'false' }}
+          WANT_MAC: ${{ (github.event_name == 'release' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'mac') || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
+        run: |
+          if [ "$ONLY_MAC" = true ]; then
+            m="[{\"os\": \"$MAC_RUNNER\", \"name\": \"macOS\"}]"
+          elif [ "$WANT_MAC" = true ]; then
+            m="[{\"os\": \"windows-latest\", \"name\": \"Windows\"},{\"os\": \"$MAC_RUNNER\", \"name\": \"macOS\"},{\"os\": \"ubuntu-22.04\", \"name\": \"Linux\"}]"
+          else
+            m='[{"os": "windows-latest", "name": "Windows"}, {"os": "ubuntu-22.04", "name": "Linux"}]'
+          fi
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "mac=$WANT_MAC" >> "$GITHUB_OUTPUT"
+          echo "$m"
+
+      - name: Prepare release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "OpenAM-PSS680 $TAG" --notes "OpenAM-PSS680 $TAG release artifacts"
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pure C++17 unit tests
+        run: cmake -B build-tests -DCMAKE_BUILD_TYPE=Release -DPSS680_BUILD_PLUGIN=OFF -DPSS680_BUILD_TESTS=ON && cmake --build build-tests --parallel 4
+      - name: Run CTest (65C02, YM3420/YM3419, SysEx, Params, Standalone FM)
+        run: ctest --test-dir build-tests --output-on-failure
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq $LINUX_DEPS
+
+      - name: Configure (macOS Universal)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Configure (Windows / Linux)
+        if: runner.os != 'macOS'
+        shell: bash
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Run CTest (Linux / macOS / Windows)
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a ctest --test-dir build -C Release --output-on-failure
+          else
+            ctest --test-dir build -C Release --output-on-failure
+          fi
+
+      - name: Validate VST3 with pluginval (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          for ($i = 1; $i -le 6; $i++) {
+            try { Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile pluginval.zip; Expand-Archive pluginval.zip -DestinationPath pluginval; break }
+            catch { if ($i -eq 6) { throw }; Start-Sleep -Seconds 10 }
+          }
+          $p = Start-Process -FilePath pluginval/pluginval.exe -ArgumentList '--strictness-level','8','--timeout-ms','600000','--output-dir','pluginval-log','--validate','"build/OpenAMPSS680_artefacts/Release/VST3/OpenAM-PSS680.vst3"' -Wait -PassThru -NoNewWindow
+          Get-ChildItem pluginval-log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName | Select-Object -Last 60 }
+          if ($p.ExitCode -ne 0) { throw "pluginval failed ($($p.ExitCode))" }
+
+      - uses: actions/upload-artifact@v4
+        if: failure() && runner.os == 'Windows'
+        with:
+          name: pluginval-log
+          path: pluginval-log
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          $a = "build/OpenAMPSS680_artefacts/Release"
+          $o = "OpenAM-PSS680-v$v-Windows"
+          New-Item -ItemType Directory -Force $o | Out-Null
+          Copy-Item -Recurse "$a/VST3/OpenAM-PSS680.vst3" $o/
+          if (Test-Path "$a/CLAP/OpenAM-PSS680.clap") { Copy-Item -Recurse "$a/CLAP/OpenAM-PSS680.clap" $o/ }
+          Copy-Item "$a/Standalone/OpenAM-PSS680.exe" $o/
+          Copy-Item README.md, LICENSE, fonts/OFL-*.txt $o/
+          Copy-Item presets/README.md "$o/PRESETS-README.md"
+          Compress-Archive -Path $o -DestinationPath "$o.zip"
+
+      - name: Validate AU with auval (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/OpenAMPSS680_artefacts/Release/AU/OpenAM-PSS680.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aumu P680 Amrc
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          v=$(tr -d ' \r\n' < VERSION)
+          a="build/OpenAMPSS680_artefacts/Release"
+          o="OpenAM-PSS680-v$v-macOS-universal"
+          mkdir -p "$o"
+          cp -R "$a/VST3/OpenAM-PSS680.vst3" "$a/AU/OpenAM-PSS680.component" "$a/Standalone/OpenAM-PSS680.app" "$o/"
+          if [ -d "$a/CLAP/OpenAM-PSS680.clap" ]; then cp -R "$a/CLAP/OpenAM-PSS680.clap" "$o/"; fi
+          for b in "$o"/*.vst3 "$o"/*.component "$o"/*.clap "$o"/*.app; do
+            if [ -e "$b" ]; then codesign --force --deep -s - "$b"; fi
+          done
+          cp README.md LICENSE fonts/OFL-*.txt "$o/"
+          cp presets/README.md "$o/PRESETS-README.md"
+          lipo -info "$o/OpenAM-PSS680.vst3/Contents/MacOS/OpenAM-PSS680"
+          ditto -c -k --sequesterRsrc --keepParent "$o" "$o.zip"
+          tar -czf "$o.tar.gz" "$o"
+          bash packaging/macos/build_pkg.sh "$o" "OpenAM-PSS680-v$v-macOS-universal.pkg" "$v"
+
+      - name: Validate VST3 with pluginval (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip
+          unzip -q pluginval.zip
+          for i in 1 2 3; do
+            xvfb-run -a ./pluginval --strictness-level 8 --timeout-ms 600000 --validate "build/OpenAMPSS680_artefacts/Release/VST3/OpenAM-PSS680.vst3" && exit 0
+            echo "::warning::pluginval try $i did not pass"
+          done
+          exit 1
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          v=$(tr -d ' \r\n' < VERSION)
+          a="build/OpenAMPSS680_artefacts/Release"
+          o="OpenAM-PSS680-v$v-Linux"
+          mkdir -p "$o"
+          cp -R "$a/VST3/OpenAM-PSS680.vst3" "$a/LV2/OpenAM-PSS680.lv2" "$a/Standalone/OpenAM-PSS680" "$o/"
+          if [ -e "$a/CLAP/OpenAM-PSS680.clap" ]; then cp -R "$a/CLAP/OpenAM-PSS680.clap" "$o/"; fi
+          cp README.md LICENSE fonts/OFL-*.txt "$o/"
+          cp presets/README.md "$o/PRESETS-README.md"
+          tar -czf "$o.tar.gz" "$o"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenAM-PSS680-${{ matrix.name }}
+          path: |
+            OpenAM-PSS680-*.zip
+            OpenAM-PSS680-*.tar.gz
+            OpenAM-PSS680-*.pkg
+          retention-days: 7
+
+      - name: Upload release assets
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: |
+            OpenAM-PSS680-*.zip
+            OpenAM-PSS680-*.tar.gz
+            OpenAM-PSS680-*.pkg
