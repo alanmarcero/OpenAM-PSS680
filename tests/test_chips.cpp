@@ -249,6 +249,32 @@ int main() {
         float pk = 0.0f;
         for (int i = 0; i < 4000; ++i) pk = std::max(pk, std::abs(c.clockSample()));
         check(pk < 1e-6f, "YM3420 AR=0 stays silent even with KS=3 at high block");
+
+        // Regression: YM3420 max FM modulation index is 4*pi (not 8*pi).
+        // With mod MUL=0 (0.5*fc), car MUL=1 (fc), TL=32 (-24 dB): beta = pi/4 (~0.7854),
+        // so |J1(beta)/J0(beta)| ~= 0.426 (whereas an erroneous 8*pi index gives ~1.20).
+        Ym3420Opu fm;
+        setupPureSineVoice(fm, 0);
+        fm.writeReg(0x40, 0x00); // mod MUL=0 (0.5x)
+        fm.writeReg(0x60, 32);   // mod TL=32 (-24 dB)
+        writeVoicePitch(fm, 0, 2394, 4);
+        fm.writeReg(0x08, 0x18);
+        constexpr int N = 32768;
+        std::vector<double> x(N);
+        for (int i = 0; i < 4096; ++i) (void)fm.clockSample();
+        for (int i = 0; i < N; ++i) x[i] = fm.clockSample();
+        const double fc = measureFreqHz(std::vector<float>(x.begin(), x.end()), Ym3420Opu::kSampleRate);
+        auto dftMag = [&](double hz) {
+            double re = 0.0, im = 0.0;
+            const double w = 2.0 * 3.14159265358979323846 * hz / Ym3420Opu::kSampleRate;
+            for (int i = 0; i < N; ++i) { re += x[i] * std::cos(w * i); im += x[i] * std::sin(w * i); }
+            return std::hypot(re, im);
+        };
+        const double j0 = dftMag(fc);
+        const double j1 = dftMag(1.5 * fc);
+        const double ratio = j1 / std::max(1e-9, j0);
+        std::printf("  YM3420 FM TL=32 Bessel |J1/J0| = %.4f (expected ~0.426)\n", ratio);
+        check(ratio > 0.35 && ratio < 0.52, "YM3420 FM modulation index matches 4*pi (|J1/J0| ~= 0.426 at TL=32)");
     }
 
     std::printf("=== Chip Verification Result: %s (%d failures) ===\n",

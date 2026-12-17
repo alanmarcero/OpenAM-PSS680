@@ -570,6 +570,11 @@ void OpenAmPss680Processor::prepareToPlay(double sampleRate, int samplesPerBlock
 
 void OpenAmPss680Processor::releaseResources() {}
 
+void OpenAmPss680Processor::reset() {
+    std::lock_guard<std::mutex> lock(boardMutex_);
+    sendAllTrackedNoteOffsLocked();
+}
+
 bool OpenAmPss680Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto mainOut = layouts.getMainOutputChannelSet();
     if (mainOut != juce::AudioChannelSet::stereo() && mainOut != juce::AudioChannelSet::mono())
