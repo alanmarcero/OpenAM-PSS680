@@ -86,6 +86,8 @@ void StereoChorus::processSample(float monoIn, float& outL, float& outR) {
     // Analog BBD low-pass warmth
     lpL_ += (wetL - lpL_) * lpAlpha_;
     lpR_ += (wetR - lpR_) * lpAlpha_;
+    if (std::abs(lpL_) < 1.0e-24f) lpL_ = 0.0f;
+    if (std::abs(lpR_) < 1.0e-24f) lpR_ = 0.0f;
 
     // Classic Yamaha Stereo Chorus mix (dry + ~45% opposing wet L/R, unity-compensated)
     float dryGain = 1.0f - 0.18f * mix_;

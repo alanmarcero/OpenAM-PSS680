@@ -36,9 +36,6 @@ constexpr uint8_t kDt1Base[4][32] = {
       8, 8, 9,10,11,12,13,14,16,17,19,20,22,22,22,22 },
 };
 
-// +600 cents coarse detune factor for $A0/$A8 bit 6 (DT2).
-constexpr double kDt2Ratio = 1.4142135623730951;
-
 inline int32_t dt1Offset(uint8_t mag, bool neg, uint8_t keyCode) {
     if (mag == 0)
         return 0;
@@ -217,6 +214,10 @@ void Ym3420Opu::updateKeyOn(int voiceIdx, int opIdx, bool on) {
         op.fb1 = 0;
         const auto& v = voices_[static_cast<size_t>(voiceIdx)];
         const uint8_t kc = calcKeyCode(v.fnum, v.block);
+        if (op.ar == 0) {
+            op.egState = EgState::kOff;
+            return;
+        }
         const int effAr = int(op.ar) + (kc >> (3 - op.rks));
         if (effAr >= 62) {
             op.egAtt = 0;
@@ -551,12 +552,13 @@ float Ym3420Opu::clockSample() {
             continue;
         }
 
-        uint32_t baseInc = (uint32_t(v.fnum) << v.block) >> 3;
+        // Full 23-bit phase increment (no >>3 truncation of low-note F-numbers)
+        uint32_t baseInc = uint32_t(v.fnum) << v.block;
         if (v.pms > 0 && lfoPmd_ > 0 && lfoPmOut_ != 0) {
             const double cents = kPmsCentsMax[v.pms] * (double(lfoPmd_) / 127.0) * (double(lfoPmOut_) / 64.0);
             const double ratio = (std::abs(cents) < 30.0)
                 ? (1.0 + cents * 0.00057762265)
-                : std::pow(2.0, cents / 1200.0);
+                : std::exp2(cents * (1.0 / 1200.0));
             baseInc = uint32_t(std::max(0.0, double(baseInc) * ratio));
         }
 
@@ -565,35 +567,37 @@ float Ym3420Opu::clockSample() {
 
         for (int o = 0; o < 2; ++o) {
             Operator& op = v.op[o];
-            const int32_t det = dt1Offset(op.dt1Mag, op.dt1Neg, kc);
+            const int32_t det = dt1Offset(op.dt1Mag, op.dt1Neg, kc) << 3;
             const int32_t incDet = std::max<int32_t>(0, int32_t(baseInc) + det);
             uint32_t opInc = (op.mul == 0) ? (uint32_t(incDet) >> 1) : (uint32_t(incDet) * op.mul);
             if (op.dt2)
-                opInc = uint32_t(std::lround(double(opInc) * kDt2Ratio));
-            op.phase = (op.phase + opInc) & 0x000FFFFFu;
+                opInc = uint32_t((uint64_t(opInc) * 92682u + 32768u) >> 16);
+            op.phase = (op.phase + opInc) & 0x007FFFFFu;
         }
 
         Operator& mod = v.op[0];
         const int32_t fbMod = (v.feedback > 0) ? ((mod.fb0 + mod.fb1) >> (10 - v.feedback)) : 0;
-        const uint32_t modPhase10 = (mod.phase >> 10) + uint32_t(fbMod);
+        const uint32_t modPhase10 = (mod.phase >> 13) + uint32_t(fbMod);
         const int32_t modOut = evalOperator(mod, modPhase10, mod.amEn ? chAmAtt : 0);
         mod.fb1 = mod.fb0;
         mod.fb0 = modOut;
         mod.lastOut = modOut;
 
         Operator& car = v.op[1];
-        const uint32_t carPhase10 = (car.phase >> 10) + uint32_t(modOut >> 1);
+        const uint32_t carPhase10 = (car.phase >> 13) + uint32_t(modOut >> 1);
         const int32_t carOut = evalOperator(car, carPhase10, car.amEn ? chAmAtt : 0);
         car.lastOut = carOut;
         sum += carOut;
     }
 
     const float out = float(sum) * (1.0f / (8192.0f * 1.35f));
-    const float y = out - dcX1_ + 0.9991f * dcY1_;
+    float y = out - dcX1_ + 0.9991f * dcY1_;
+    if (std::abs(y) < 1.0e-24f) y = 0.0f;
     dcX1_ = out;
     dcY1_ = y;
 
     dacLp_ += (y - dacLp_) * 0.868f;
+    if (std::abs(dacLp_) < 1.0e-24f) dacLp_ = 0.0f;
     return dacLp_;
 }
 

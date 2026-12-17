@@ -202,10 +202,18 @@ private:
     int     uartTxTimer_  = 0;
     bool    turboMidi_    = false;
 
+    struct MonoBiquad {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        float z1 = 0.0f, z2 = 0.0f;
+        void reset() { z1 = z2 = 0.0f; }
+    };
+    void updateReconFilter();
+
     double hostSampleRate_ = 48000.0;
     double fmPhaseAccum_   = 0.0;
-    float  fmPrevSample_   = 0.0f;
-    float  fmCurrSample_   = 0.0f;
+    float  fmHist_[4]{};
+    MonoBiquad recon1_{};
+    MonoBiquad recon2_{};
     float  meterPeakL_     = 0.0f;
     float  meterPeakR_     = 0.0f;
 };

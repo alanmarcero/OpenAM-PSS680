@@ -227,6 +227,30 @@ int main() {
         check(diffEnergy > 1.0 && sumEnergy > 1.0, "StereoChorus produces genuine stereo width");
     }
 
+    // 7. Regressions: 23-bit low-note phase resolution (no >>3 truncation) & AR=0 silence with KSR>0
+    {
+        Ym3420Opu a, b;
+        setupPureSineVoice(a, 0); setupPureSineVoice(b, 0);
+        writeVoicePitch(a, 0, 2000, 0);
+        writeVoicePitch(b, 0, 2004, 0); // would have truncated identically under >>3 if mod 8 matched; verify exact 4/2000 ratio
+        a.writeReg(0x08, 0x18); b.writeReg(0x08, 0x18);
+        std::vector<float> ba(48000), bb(48000);
+        for (int i = 0; i < 48000; ++i) { ba[i] = a.clockSample(); bb[i] = b.clockSample(); }
+        double fa = measureFreqHz(ba, Ym3420Opu::kSampleRate);
+        double fb = measureFreqHz(bb, Ym3420Opu::kSampleRate);
+        check(fb > fa && std::abs(fb - fa * (2004.0 / 2000.0)) < 0.05,
+              "YM3420 23-bit phase accumulator preserves low-note sub-LSB fnum steps");
+
+        Ym3420Opu c;
+        setupPureSineVoice(c, 0);
+        c.writeReg(0x88, 0xC0); // KS=3, AR=0 -> must remain silent!
+        writeVoicePitch(c, 0, 4027, 7);
+        c.writeReg(0x08, 0x18);
+        float pk = 0.0f;
+        for (int i = 0; i < 4000; ++i) pk = std::max(pk, std::abs(c.clockSample()));
+        check(pk < 1e-6f, "YM3420 AR=0 stays silent even with KS=3 at high block");
+    }
+
     std::printf("=== Chip Verification Result: %s (%d failures) ===\n",
                 gFailures == 0 ? "PASS" : "FAIL", gFailures);
     return gFailures == 0 ? 0 : 1;

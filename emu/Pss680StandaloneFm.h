@@ -110,10 +110,16 @@ private:
     std::array<VoiceSlot, kNumVoices> slots_{};
     std::array<SynthDrumVoice, 8> drumVoices_{};
 
+    struct MonoBiquad {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        float z1 = 0.0f, z2 = 0.0f;
+        void reset() { z1 = z2 = 0.0f; }
+    };
     double hostSampleRate_ = 48000.0;
     double fmPhaseAccum_   = 0.0;
-    float  fmPrevSample_   = 0.0f;
-    float  fmCurrSample_   = 0.0f;
+    float  fmHist_[4]{};
+    MonoBiquad recon1_{};
+    MonoBiquad recon2_{};
     float  analogLpL_      = 0.0f;
     float  analogLpR_      = 0.0f;
     float  analogLpAlpha_  = 0.72f;
