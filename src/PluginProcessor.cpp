@@ -556,16 +556,22 @@ void OpenAmPss680Processor::autoDiscoverRoms() {
 }
 
 void OpenAmPss680Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
-    std::lock_guard<std::mutex> lock(boardMutex_);
-    sampleRate_ = (sampleRate > 8000.0) ? sampleRate : 48000.0;
-    monoScratchR_.assign(static_cast<size_t>(std::clamp(samplesPerBlock, 4096, 65536)), 0.0f);
-    board_.prepare(sampleRate_);
-    standaloneFm_.prepare(sampleRate_);
-    safetyLimiter_.prepare(sampleRate_);
-    midiOutFramer_.reset();
-    midiClockPhase_ = 0.0;
-    hostWasPlaying_ = false;
-    setLatencySamples(safetyLimiter_.latencySamples());
+    int latency = 0;
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        sampleRate_ = (sampleRate > 8000.0) ? sampleRate : 48000.0;
+        monoScratchR_.assign(static_cast<size_t>(std::clamp(samplesPerBlock, 4096, 65536)), 0.0f);
+        board_.prepare(sampleRate_);
+        standaloneFm_.prepare(sampleRate_);
+        safetyLimiter_.prepare(sampleRate_);
+        const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
+        safetyLimiter_.setMode(mode);
+        latency = suite::SafetyLimiter::latencyForMode(mode);
+        midiOutFramer_.reset();
+        midiClockPhase_ = 0.0;
+        hostWasPlaying_ = false;
+    }
+    setLatencySamples(latency);
 }
 
 void OpenAmPss680Processor::releaseResources() {}
@@ -1105,7 +1111,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     }
 
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
-    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
+    safetyLimiter_.setMode(suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode));
     safetyLimiter_.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter_.process(outL, outR ? outR : outL, numSamples);
 
@@ -1359,7 +1365,7 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
         const juce::String vpB64 = root.getProperty("activeVoice33B64").toString();
 
         bool extRestored = false;
-        int restoredLimMode = prevLimiterMode;
+        auto restoredLimMode = suite::SafetyLimiter::Mode::SoftClip;
         float restoredLimCeil = prevCeilingDb;
         float restoredMasterDb = prevMasterDb;
 
@@ -1431,7 +1437,7 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                         }
                         extSettings_ = restored;
                         rtSettings_.publish(extSettings_.rt);
-                        restoredLimMode = extSettings_.rt.limiterMode;
+                        restoredLimMode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
                         restoredLimCeil = extSettings_.rt.limiterCeilingDb;
                         restoredMasterDb = extSettings_.rt.masterVolumeDb;
                         extRestored = true;
@@ -1450,10 +1456,10 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
         }
 
         if (extRestored) {
-            safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(restoredLimMode));
+            safetyLimiter_.setMode(restoredLimMode);
             safetyLimiter_.setCeilingDb(restoredLimCeil);
             safetyLimiter_.setMasterVolumeDb(restoredMasterDb);
-            const int newLatency = safetyLimiter_.latencySamples();
+            const int newLatency = suite::SafetyLimiter::latencyForMode(restoredLimMode);
             if (newLatency != getLatencySamples())
                 setLatencySamples(newLatency);
         }
@@ -1937,10 +1943,11 @@ void OpenAmPss680Processor::applyExtendedSettings(const suite::ExtendedSettings&
         extSettings_ = next;
         rtSettings_.publish(extSettings_.rt);
     }
-    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(next.rt.limiterMode));
+    const auto mode = suite::SafetyLimiter::effectiveMode(next.rt.limiterMode, next.rt.zeroLatencyMode);
+    safetyLimiter_.setMode(mode);
     safetyLimiter_.setCeilingDb(next.rt.limiterCeilingDb);
     safetyLimiter_.setMasterVolumeDb(next.rt.masterVolumeDb);
-    const int newLatency = safetyLimiter_.latencySamples();
+    const int newLatency = suite::SafetyLimiter::latencyForMode(mode);
     if (newLatency != getLatencySamples())
         setLatencySamples(newLatency);
     lastSession_.markDirty();
