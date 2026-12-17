@@ -145,6 +145,7 @@ void Pss680Board::reset(bool clearNvram) {
     uartTxTimer_ = 0;
 
     fmPhaseAccum_ = 0.0;
+    cpuCycleDebt_ = 0;
     std::memset(fmHist_, 0, sizeof(fmHist_));
     recon1_.reset();
     recon2_.reset();
@@ -398,9 +399,9 @@ void Pss680Board::stepFmSample() {
     }
 
     updateIrqLine();
-    int budget = kCpuCyclesPerFmSample;
-    while (budget > 0)
-        budget -= cpu_.step();
+    cpuCycleDebt_ += kCpuCyclesPerFmSample;
+    while (cpuCycleDebt_ > 0)
+        cpuCycleDebt_ -= cpu_.step();
 
     auto stepBq = [](MonoBiquad& bq, float x) -> float {
         float y = bq.b0 * x + bq.z1;
