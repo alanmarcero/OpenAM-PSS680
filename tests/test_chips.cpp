@@ -275,6 +275,39 @@ int main() {
         const double ratio = j1 / std::max(1e-9, j0);
         std::printf("  YM3420 FM TL=32 Bessel |J1/J0| = %.4f (expected ~0.426)\n", ratio);
         check(ratio > 0.35 && ratio < 0.52, "YM3420 FM modulation index matches 4*pi (|J1/J0| ~= 0.426 at TL=32)");
+
+        // Regressions: Yamaha OPM/OPN/OPU EG increment rates (1 frozen, 2=6, 3=8 @ 24576 ticks, 55=224 @ 64 ticks),
+        // RR=0 decays (rate 2, not infinite), and AR=63 D1L=0 D1R=63 D2R=0 does not overshoot past 0.
+        auto runDecay = [](uint8_t r, uint32_t egTicks) {
+            Ym3420Opu u;
+            u.writeReg(0x20, 0x40); u.writeReg(0x48, 0x01); u.writeReg(0x68, 0x00);
+            u.writeReg(0x88, 0x3F); u.writeReg(0xA8, r); u.writeReg(0xC8, r); u.writeReg(0xE8, 0xF8);
+            u.writeReg(0x08, 0x10);
+            for (uint32_t i = 0; i < egTicks * 3; ++i) (void)u.clockSample();
+            return u.voice(0).op[1].egAtt;
+        };
+        check(runDecay(1, 24576) == 0 && runDecay(2, 24576) == 6 && runDecay(3, 24576) == 8 && runDecay(55, 64) == 224,
+              "YM3420 EG rates 1/2/3/55 match Yamaha OPM/OPN increment table");
+        {
+            Ym3420Opu u;
+            setupPureSineVoice(u, 0);
+            writeVoicePitch(u, 0, 0, 0);
+            u.writeReg(0xE8, 0x00); // D1L=0, RR=0
+            u.writeReg(0x08, 0x10);
+            for (int i = 0; i < 30; ++i) (void)u.clockSample();
+            u.writeReg(0x08, 0x00);
+            for (int i = 0; i < 65536; ++i) (void)u.clockSample();
+            check(u.voice(0).op[1].egAtt > 0, "YM3420 RR=0 decays slowly (rate 2) instead of holding forever");
+        }
+        {
+            Ym3420Opu u;
+            u.writeReg(0x20, 0x40); u.writeReg(0x48, 0x01); u.writeReg(0x68, 0x00);
+            u.writeReg(0x88, 0x3F); u.writeReg(0xA8, 0x3F); u.writeReg(0xC8, 0x00); u.writeReg(0xE8, 0x08);
+            u.writeReg(0x08, 0x10);
+            for (int i = 0; i < 30; ++i) (void)u.clockSample();
+            check(u.voice(0).op[1].egAtt == 0 && u.voice(0).op[1].egState == Ym3420Opu::EgState::kDecay2,
+                  "YM3420 AR=63 D1L=0 D1R=63 D2R=0 holds 0 dB with zero overshoot");
+        }
     }
 
     std::printf("=== Chip Verification Result: %s (%d failures) ===\n",

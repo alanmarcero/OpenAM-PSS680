@@ -22,7 +22,7 @@ constexpr uint8_t kEgIncTable[16][8] = {
     {2, 2, 2, 2, 2, 2, 2, 2},
     {2, 2, 2, 4, 2, 2, 2, 4},
     {2, 4, 2, 4, 2, 4, 2, 4},
-    {4, 4, 4, 4, 4, 4, 4, 4},
+    {2, 4, 4, 4, 2, 4, 4, 4},
 };
 
 constexpr uint8_t kDt1Base[4][32] = {
@@ -52,13 +52,13 @@ constexpr double kPmsCentsMax[8] = { 0.0, 5.0, 10.0, 20.0, 45.0, 95.0, 250.0, 50
 constexpr int kAmsScale[4] = { 0, 1, 2, 4 };
 
 uint8_t egStepForRate(int rate, uint32_t egCounter) {
-    if (rate <= 0)
+    if (rate < 2)
         return 0;
     if (rate < 4) {
         if ((egCounter & ((1u << 11) - 1u)) != 0)
             return 0;
         const uint8_t idx = uint8_t((egCounter >> 11) & 7u);
-        return kEgIncTable[rate][idx];
+        return kEgIncTable[4 + (rate & 1)][idx];
     }
     if (rate < 48) {
         const int shift = 11 - (rate >> 2);
@@ -221,7 +221,7 @@ void Ym3420Opu::updateKeyOn(int voiceIdx, int opIdx, bool on) {
         const int effAr = int(op.ar) + (kc >> (3 - op.rks));
         if (effAr >= 62) {
             op.egAtt = 0;
-            op.egState = EgState::kDecay1;
+            op.egState = (op.d1l == 0) ? EgState::kDecay2 : EgState::kDecay1;
             return;
         }
         op.egState = EgState::kAttack;
@@ -431,7 +431,7 @@ void Ym3420Opu::advanceOpEg(Operator& op, uint8_t keyCode) {
         case EgState::kAttack:     baseRate = op.ar; break;
         case EgState::kDecay1:     baseRate = op.d1r; break;
         case EgState::kDecay2:     baseRate = op.d2r; break;
-        case EgState::kRelease:    baseRate = (op.rr > 0) ? (int(op.rr) * 4 + 2) : 0; break;
+        case EgState::kRelease:    baseRate = int(op.rr) * 4 + 2; break;
         case EgState::kReverbTail: {
             const int relRate = (op.rr > 0) ? (int(op.rr) * 4 + 2) : 20;
             baseRate = std::min(relRate, 20);
@@ -468,10 +468,18 @@ void Ym3420Opu::advanceOpEg(Operator& op, uint8_t keyCode) {
         return;
     }
 
+    if (op.egState == EgState::kDecay1) {
+        const uint16_t sustainAtt = (op.d1l == 15) ? 0x3E0u : uint16_t(op.d1l << 5);
+        if (op.egAtt >= sustainAtt) {
+            op.egState = EgState::kDecay2;
+            return;
+        }
+    }
+
     const uint16_t next = uint16_t(op.egAtt + step);
     if (next >= 0x3FFu) {
         op.egAtt = 0x3FFu;
-        if (op.egState == EgState::kRelease || op.egState == EgState::kReverbTail)
+        if (op.egState == EgState::kDecay2 || op.egState == EgState::kRelease || op.egState == EgState::kReverbTail)
             op.egState = EgState::kOff;
         return;
     }
