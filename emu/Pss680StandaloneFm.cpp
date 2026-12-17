@@ -89,6 +89,21 @@ void Pss680StandaloneFmEngine::prepare(double hostSampleRate) {
     chorus_.prepare(hostSampleRate_);
     const double fc = std::min(14500.0, hostSampleRate_ * 0.42);
     analogLpAlpha_ = float(1.0 - std::exp(-kTwoPi * fc / hostSampleRate_));
+    const double rFc = std::clamp(std::min(20000.0, 0.43 * hostSampleRate_), 3000.0, Ym3420Opu::kSampleRate * 0.44);
+    const double w0 = kTwoPi * rFc / Ym3420Opu::kSampleRate;
+    const double cw = std::cos(w0);
+    const double sw = std::sin(w0);
+    auto design = [&](MonoBiquad& bq, double q) {
+        const double alpha = sw / (2.0 * q);
+        const double invA0 = 1.0 / (1.0 + alpha);
+        bq.b0 = float(((1.0 - cw) * 0.5) * invA0);
+        bq.b1 = float((1.0 - cw) * invA0);
+        bq.b2 = bq.b0;
+        bq.a1 = float((-2.0 * cw) * invA0);
+        bq.a2 = float((1.0 - alpha) * invA0);
+    };
+    design(recon1_, 0.541196100146197);
+    design(recon2_, 1.3065629648763766);
 }
 
 void Pss680StandaloneFmEngine::reset() {
@@ -98,8 +113,9 @@ void Pss680StandaloneFmEngine::reset() {
     slots_.fill(VoiceSlot{});
     drumVoices_.fill(SynthDrumVoice{});
     fmPhaseAccum_ = 0.0;
-    fmPrevSample_ = 0.0f;
-    fmCurrSample_ = 0.0f;
+    std::memset(fmHist_, 0, sizeof(fmHist_));
+    recon1_.reset();
+    recon2_.reset();
     analogLpL_ = 0.0f;
     analogLpR_ = 0.0f;
     pitchBend_ = 0.0f;
@@ -439,8 +455,9 @@ void Pss680StandaloneFmEngine::allNotesOff(bool immediateSilence) {
         opu_.allKeysOff(true);
         drumVoices_.fill(SynthDrumVoice{});
         chorus_.reset();
-        fmPrevSample_ = 0.0f;
-        fmCurrSample_ = 0.0f;
+        std::memset(fmHist_, 0, sizeof(fmHist_));
+        recon1_.reset();
+        recon2_.reset();
         analogLpL_ = 0.0f;
         analogLpR_ = 0.0f;
     }
@@ -604,16 +621,26 @@ void Pss680StandaloneFmEngine::renderAudioMulti(float* mainL, float* mainR,
     float blockPeakL = 0.0f;
     float blockPeakR = 0.0f;
 
+    auto stepBq = [](MonoBiquad& bq, float x) -> float {
+        float y = bq.b0 * x + bq.z1;
+        bq.z1 = bq.b1 * x - bq.a1 * y + bq.z2;
+        bq.z2 = bq.b2 * x - bq.a2 * y;
+        return y;
+    };
     for (int i = 0; i < numSamples; ++i) {
         fmPhaseAccum_ += fmStep;
         while (fmPhaseAccum_ >= 1.0) {
             fmPhaseAccum_ -= 1.0;
-            fmPrevSample_ = fmCurrSample_;
-            fmCurrSample_ = opu_.clockSample();
+            const float filt = stepBq(recon2_, stepBq(recon1_, opu_.clockSample()));
+            fmHist_[0] = fmHist_[1]; fmHist_[1] = fmHist_[2]; fmHist_[2] = fmHist_[3]; fmHist_[3] = filt;
         }
 
         const float frac = static_cast<float>(fmPhaseAccum_);
-        const float fmMono = (fmPrevSample_ + (fmCurrSample_ - fmPrevSample_) * frac) * fmLevel_;
+        const float y0 = fmHist_[0], y1 = fmHist_[1], y2 = fmHist_[2], y3 = fmHist_[3];
+        const float c1 = 0.5f * (y2 - y0);
+        const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+        const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+        const float fmMono = (((c3 * frac + c2) * frac + c1) * frac + y1) * fmLevel_;
 
         float fmL = 0.0f;
         float fmR = 0.0f;

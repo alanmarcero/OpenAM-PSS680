@@ -89,9 +89,28 @@ bool Pss680Board::loadRomsFromDir(const std::string& dirPath) {
     return loadRoms(prog, wave);
 }
 
+void Pss680Board::updateReconFilter() {
+    const double fc = std::clamp(std::min(20000.0, 0.43 * hostSampleRate_), 3000.0, Ym3420Opu::kSampleRate * 0.44);
+    const double w0 = 2.0 * 3.14159265358979323846 * fc / Ym3420Opu::kSampleRate;
+    const double cw = std::cos(w0);
+    const double sw = std::sin(w0);
+    auto design = [&](MonoBiquad& bq, double q) {
+        const double alpha = sw / (2.0 * q);
+        const double invA0 = 1.0 / (1.0 + alpha);
+        bq.b0 = float(((1.0 - cw) * 0.5) * invA0);
+        bq.b1 = float((1.0 - cw) * invA0);
+        bq.b2 = bq.b0;
+        bq.a1 = float((-2.0 * cw) * invA0);
+        bq.a2 = float((1.0 - alpha) * invA0);
+    };
+    design(recon1_, 0.541196100146197);
+    design(recon2_, 1.3065629648763766);
+}
+
 void Pss680Board::prepare(double hostSampleRate) {
     hostSampleRate_ = (hostSampleRate > 8000.0) ? hostSampleRate : 48000.0;
     chorus_.prepare(hostSampleRate_);
+    updateReconFilter();
 }
 
 void Pss680Board::reset(bool clearNvram) {
@@ -126,8 +145,10 @@ void Pss680Board::reset(bool clearNvram) {
     uartTxTimer_ = 0;
 
     fmPhaseAccum_ = 0.0;
-    fmPrevSample_ = 0.0f;
-    fmCurrSample_ = 0.0f;
+    std::memset(fmHist_, 0, sizeof(fmHist_));
+    recon1_.reset();
+    recon2_.reset();
+    updateReconFilter();
     meterPeakL_ = 0.0f;
     meterPeakR_ = 0.0f;
 
@@ -153,8 +174,9 @@ void Pss680Board::bootUntilReady(int maxMs) {
             break;
         }
     }
-    fmPrevSample_ = 0.0f;
-    fmCurrSample_ = 0.0f;
+    std::memset(fmHist_, 0, sizeof(fmHist_));
+    recon1_.reset();
+    recon2_.reset();
     meterPeakL_ = 0.0f;
     meterPeakR_ = 0.0f;
 }
@@ -380,8 +402,15 @@ void Pss680Board::stepFmSample() {
     while (budget > 0)
         budget -= cpu_.step();
 
-    fmPrevSample_ = fmCurrSample_;
-    fmCurrSample_ = opu_.clockSample();
+    auto stepBq = [](MonoBiquad& bq, float x) -> float {
+        float y = bq.b0 * x + bq.z1;
+        bq.z1 = bq.b1 * x - bq.a1 * y + bq.z2;
+        bq.z2 = bq.b2 * x - bq.a2 * y;
+        return y;
+    };
+    float raw = opu_.clockSample();
+    float filt = stepBq(recon2_, stepBq(recon1_, raw));
+    fmHist_[0] = fmHist_[1]; fmHist_[1] = fmHist_[2]; fmHist_[2] = fmHist_[3]; fmHist_[3] = filt;
     updateIrqLine();
 }
 
@@ -416,7 +445,11 @@ void Pss680Board::renderAudioMulti(float* mainL, float* mainR,
         }
 
         const float frac = static_cast<float>(fmPhaseAccum_);
-        const float fmMono = fmPrevSample_ + (fmCurrSample_ - fmPrevSample_) * frac;
+        const float y0 = fmHist_[0], y1 = fmHist_[1], y2 = fmHist_[2], y3 = fmHist_[3];
+        const float c1 = 0.5f * (y2 - y0);
+        const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+        const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+        const float fmMono = ((c3 * frac + c2) * frac + c1) * frac + y1;
 
         float fmL = 0.0f;
         float fmR = 0.0f;
@@ -442,6 +475,8 @@ void Pss680Board::renderAudioMulti(float* mainL, float* mainR,
 
     meterPeakL_ = std::max(blockPeakL, meterPeakL_ * 0.88f);
     meterPeakR_ = std::max(blockPeakR, meterPeakR_ * 0.88f);
+    auto flushDn = [](float& v) { if (std::abs(v) < 1.0e-24f) v = 0.0f; };
+    flushDn(recon1_.z1); flushDn(recon1_.z2); flushDn(recon2_.z1); flushDn(recon2_.z2);
 }
 
 void Pss680Board::sendMidiByte(uint8_t byte) {

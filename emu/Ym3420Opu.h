@@ -40,7 +40,7 @@ public:
         uint8_t d1l      = 0;     // $E0/$E8 bits 7..4 (0..15)
         uint8_t rr       = 8;     // $E0/$E8 bits 3..0 (0..15)
 
-        uint32_t phase   = 0;     // 20-bit phase accumulator (top 10 bits = wave index)
+        uint32_t phase   = 0;     // 23-bit phase accumulator (top 10 bits = wave index)
         uint16_t egAtt   = 0x3FF; // 10-bit envelope attenuation (0=max, 1023=silent)
         EgState  egState = EgState::kOff;
         bool     keyOn   = false;
