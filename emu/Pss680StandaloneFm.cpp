@@ -10,11 +10,13 @@ namespace {
 
 constexpr double kTwoPi = 6.28318530717958647692;
 
+// C^1-continuous soft-clip knee at +-0.88 (0.12 * (1/0.12) = 1.0 slope match)
 float softLimitSample(float x) {
+    constexpr float kInvHeadroom = 1.0f / 0.12f;
     if (x > 0.88f)
-        return 0.88f + 0.12f * std::tanh((x - 0.88f) * 4.0f);
+        return 0.88f + 0.12f * std::tanh((x - 0.88f) * kInvHeadroom);
     if (x < -0.88f)
-        return -0.88f + 0.12f * std::tanh((x + 0.88f) * 4.0f);
+        return -0.88f + 0.12f * std::tanh((x + 0.88f) * kInvHeadroom);
     return x;
 }
 

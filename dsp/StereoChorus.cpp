@@ -37,9 +37,10 @@ float StereoChorus::readDelay(float delaySamples) const {
     const int mask = int(buf_.size()) - 1;
     float rpos = float(writePos_) - delaySamples;
     while (rpos < 0.0f) rpos += float(buf_.size());
-    int i0 = int(rpos) & mask;
-    int i1 = (i0 + 1) & mask;
-    float frac = rpos - std::floor(rpos);
+    const int ip = int(rpos);
+    const int i0 = ip & mask;
+    const int i1 = (i0 + 1) & mask;
+    const float frac = rpos - float(ip);
     return buf_[size_t(i0)] + (buf_[size_t(i1)] - buf_[size_t(i0)]) * frac;
 }
 
@@ -74,8 +75,9 @@ void StereoChorus::processSample(float monoIn, float& outL, float& outR) {
         return float(0.85 * t + 0.15 * std::sin(ph * 6.283185307179586));
     };
 
-    float modL = triWave(lfoPhase_);
-    float modR = triWave(std::fmod(lfoPhase_ + 0.5, 1.0));
+    const float modL = triWave(lfoPhase_);
+    // triWave(ph + 0.5) == -triWave(ph) exactly (both triangle and sine are odd half-wave symmetric)
+    const float modR = -modL;
 
     float delL = float((0.0068 + 0.0022 * double(modL)) * sampleRate_);
     float delR = float((0.0068 + 0.0022 * double(modR)) * sampleRate_);
