@@ -422,25 +422,25 @@ int Cpu65c02::step() {
         case 0x06: { uint16_t ad = zp(); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x80u) != 0); v <<= 1; wr(ad, v); setZN(v); cycles = 5; } break;
         case 0x16: { uint16_t ad = zpx(); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x80u) != 0); v <<= 1; wr(ad, v); setZN(v); cycles = 6; } break;
         case 0x0E: { uint16_t ad = absA(); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x80u) != 0); v <<= 1; wr(ad, v); setZN(v); cycles = 6; } break;
-        case 0x1E: { uint16_t ad = abx(false); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x80u) != 0); v <<= 1; wr(ad, v); setZN(v); cycles = 6; } break;
+        case 0x1E: { cycles = 6; uint16_t ad = abx(true); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x80u) != 0); v <<= 1; wr(ad, v); setZN(v); } break;
 
         case 0x4A: setFlag(kCarry, (a & 0x01u) != 0); a >>= 1; setZN(a); cycles = 2; break;
         case 0x46: { uint16_t ad = zp(); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x01u) != 0); v >>= 1; wr(ad, v); setZN(v); cycles = 5; } break;
         case 0x56: { uint16_t ad = zpx(); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x01u) != 0); v >>= 1; wr(ad, v); setZN(v); cycles = 6; } break;
         case 0x4E: { uint16_t ad = absA(); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x01u) != 0); v >>= 1; wr(ad, v); setZN(v); cycles = 6; } break;
-        case 0x5E: { uint16_t ad = abx(false); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x01u) != 0); v >>= 1; wr(ad, v); setZN(v); cycles = 6; } break;
+        case 0x5E: { cycles = 6; uint16_t ad = abx(true); uint8_t v = rd(ad); setFlag(kCarry, (v & 0x01u) != 0); v >>= 1; wr(ad, v); setZN(v); } break;
 
         case 0x2A: { uint8_t c = (p & kCarry) ? 1u : 0u; setFlag(kCarry, (a & 0x80u) != 0); a = uint8_t((a << 1) | c); setZN(a); cycles = 2; } break;
         case 0x26: { uint16_t ad = zp(); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 1u : 0u; setFlag(kCarry, (v & 0x80u) != 0); v = uint8_t((v << 1) | c); wr(ad, v); setZN(v); cycles = 5; } break;
         case 0x36: { uint16_t ad = zpx(); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 1u : 0u; setFlag(kCarry, (v & 0x80u) != 0); v = uint8_t((v << 1) | c); wr(ad, v); setZN(v); cycles = 6; } break;
         case 0x2E: { uint16_t ad = absA(); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 1u : 0u; setFlag(kCarry, (v & 0x80u) != 0); v = uint8_t((v << 1) | c); wr(ad, v); setZN(v); cycles = 6; } break;
-        case 0x3E: { uint16_t ad = abx(false); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 1u : 0u; setFlag(kCarry, (v & 0x80u) != 0); v = uint8_t((v << 1) | c); wr(ad, v); setZN(v); cycles = 6; } break;
+        case 0x3E: { cycles = 6; uint16_t ad = abx(true); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 1u : 0u; setFlag(kCarry, (v & 0x80u) != 0); v = uint8_t((v << 1) | c); wr(ad, v); setZN(v); } break;
 
         case 0x6A: { uint8_t c = (p & kCarry) ? 0x80u : 0u; setFlag(kCarry, (a & 0x01u) != 0); a = uint8_t((a >> 1) | c); setZN(a); cycles = 2; } break;
         case 0x66: { uint16_t ad = zp(); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 0x80u : 0u; setFlag(kCarry, (v & 0x01u) != 0); v = uint8_t((v >> 1) | c); wr(ad, v); setZN(v); cycles = 5; } break;
         case 0x76: { uint16_t ad = zpx(); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 0x80u : 0u; setFlag(kCarry, (v & 0x01u) != 0); v = uint8_t((v >> 1) | c); wr(ad, v); setZN(v); cycles = 6; } break;
         case 0x6E: { uint16_t ad = absA(); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 0x80u : 0u; setFlag(kCarry, (v & 0x01u) != 0); v = uint8_t((v >> 1) | c); wr(ad, v); setZN(v); cycles = 6; } break;
-        case 0x7E: { uint16_t ad = abx(false); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 0x80u : 0u; setFlag(kCarry, (v & 0x01u) != 0); v = uint8_t((v >> 1) | c); wr(ad, v); setZN(v); cycles = 6; } break;
+        case 0x7E: { cycles = 6; uint16_t ad = abx(true); uint8_t v = rd(ad); uint8_t c = (p & kCarry) ? 0x80u : 0u; setFlag(kCarry, (v & 0x01u) != 0); v = uint8_t((v >> 1) | c); wr(ad, v); setZN(v); } break;
 
         // ---- NOPs (standard + defined 65C02 multi-byte undefined NOP lengths) ----
         case 0xEA: cycles = 2; break;

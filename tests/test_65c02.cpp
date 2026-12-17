@@ -169,6 +169,13 @@ int main() {
         for (int i = 0; i < 20 && !cpu.stopped; ++i) cpu.step();
         check((tm.mem[0x40] & Cpu65c02::kDecimal) == 0, "65C02 clears D flag on IRQ entry");
         check((cpu.p & Cpu65c02::kDecimal) != 0, "RTI restores D flag");
+
+        // Regression: WDC 65C02 ASL/LSR/ROL/ROR abs,X take 6 cycles without page cross, 7 with cross
+        tm.mem[0x2000] = 0x1E; tm.mem[0x2001] = 0x10; tm.mem[0x2002] = 0x10; // no cross
+        tm.mem[0x2003] = 0x1E; tm.mem[0x2004] = 0xF0; tm.mem[0x2005] = 0x10; // crosses to 0x1110
+        cpu.stopped = false; cpu.waiting = false; cpu.x = 0x20; cpu.pc = 0x2000;
+        check(cpu.step() == 6, "ASL abs,X without page cross takes 6 cycles on 65C02");
+        check(cpu.step() == 7, "ASL abs,X with page cross takes 7 cycles on 65C02");
     }
 
     std::printf("=== 65C02 Test Result: %s (%d failures) ===\n",
