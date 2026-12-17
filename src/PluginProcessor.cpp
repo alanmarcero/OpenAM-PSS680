@@ -573,6 +573,7 @@ void OpenAmPss680Processor::releaseResources() {}
 void OpenAmPss680Processor::reset() {
     std::lock_guard<std::mutex> lock(boardMutex_);
     sendAllTrackedNoteOffsLocked();
+    midiOutFramer_.reset();
 }
 
 bool OpenAmPss680Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
