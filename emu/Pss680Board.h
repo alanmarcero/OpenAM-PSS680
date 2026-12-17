@@ -211,6 +211,7 @@ private:
 
     double hostSampleRate_ = 48000.0;
     double fmPhaseAccum_   = 0.0;
+    int    cpuCycleDebt_   = 0;
     float  fmHist_[4]{};
     MonoBiquad recon1_{};
     MonoBiquad recon2_{};
