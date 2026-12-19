@@ -261,7 +261,34 @@ int runFullUiTests() {
             proc.processBlock(b, m);
             heldLock.unlock();
             check(m.isEmpty(), "try_to_lock miss clears midiMessages (zero MIDI OUT echo)");
+            juce::MidiBuffer off;
+            off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            pumpBlocks(proc, 1, &off);
         }
+
+        // A held note must go silent once its note-off reaches the processor in a block it skips.
+        auto tailAfterRelease = [&](auto&& sendNoteOff) {
+            OpenAmPss680Processor p;
+            p.setStorageRootForTest(tempRoot);
+            p.setPlayConfigDetails(0, 2, 48000.0, 512);
+            p.prepareToPlay(48000.0, 512);
+            juce::MidiBuffer noteOn;
+            noteOn.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+            const float held = pumpBlocks(p, 8, &noteOn);
+            juce::AudioBuffer<float> b(2, 512);
+            juce::MidiBuffer noteOff;
+            noteOff.addEvent(juce::MidiMessage::noteOff(1, 60), 100);
+            sendNoteOff(p, b, noteOff);
+            pumpBlocks(p, 120);
+            const float tail = pumpBlocks(p, 4);
+            std::printf("    held=%.4f tail=%.6f\n", held, tail);
+            return held > 0.05f && tail < 1e-4f;
+        };
+        check(tailAfterRelease([](OpenAmPss680Processor& p, juce::AudioBuffer<float>& b, juce::MidiBuffer& m) {
+                  auto heldLock = p.lockBoardForTest();
+                  p.processBlock(b, m);
+              }),
+              "Note-off in a try_to_lock miss block still releases the note");
 
         // 5. File exports (.syx, .zip w/ temp cleanup, isolated WAV, Ch 16 MIDI clip)
         {
