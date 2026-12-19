@@ -432,11 +432,7 @@ void Ym3420Opu::advanceOpEg(Operator& op, uint8_t keyCode) {
         case EgState::kDecay1:     baseRate = op.d1r; break;
         case EgState::kDecay2:     baseRate = op.d2r; break;
         case EgState::kRelease:    baseRate = int(op.rr) * 4 + 2; break;
-        case EgState::kReverbTail: {
-            const int relRate = (op.rr > 0) ? (int(op.rr) * 4 + 2) : 20;
-            baseRate = std::min(relRate, 20);
-            break;
-        }
+        case EgState::kReverbTail: baseRate = std::min(int(op.rr) * 4 + 2, 20); break;
         default: return;
     }
 

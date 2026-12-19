@@ -35,18 +35,44 @@ void computeFnumBlock(double midiNoteFloat, uint16_t& outFnum, uint8_t& outBlock
     outFnum = uint16_t(std::clamp(int(std::lround(scaled)), 0, 8191));
 }
 
+int signedLksOffset(uint8_t lksByte, int midiNote) {
+    // Clean-room signed Level Key Scaling curve centered at C3 (MIDI 60), step = 2 semitones from note 24..102.
+    const int col = std::max(0, midiNote - 24) / 2;
+    if (col < 18) {
+        const int row = lksByte & 0x0F;
+        if (row == 0)
+            return 0;
+        if (row <= 7) {
+            const double peak = 22.0 * std::pow(double(8 - row) / 7.0, 1.3);
+            const double shape = 1.0 - std::pow(double(col) / 18.0, 1.65);
+            return -int(std::lround(peak * shape));
+        }
+        const double peak = 3.0 + 32.0 * std::pow(double(row - 8) / 7.0, 1.45);
+        return int(std::lround(peak * (double(18 - col) / 18.0)));
+    }
+
+    const int row = (lksByte >> 4) & 0x0F;
+    if (row == 0)
+        return 0;
+    const double x = double(std::min(col - 18, 21)) / 21.0;
+    if (row <= 3) {
+        const double peak = 11.0 * std::pow(double(4 - row) / 3.0, 1.3);
+        return -int(std::lround(peak * x));
+    }
+    if (row <= 10) {
+        const double peak = 35.0 * std::pow(double(row - 3) / 7.0, 1.35);
+        return int(std::lround(peak * x));
+    }
+    const double peak = 10.0 * std::pow(3.5, double(row - 11) / 4.0);
+    return int(std::lround(peak * std::pow(x, 2.15)));
+}
+
 uint8_t applyLksAndVelocity(uint8_t baseTl, uint8_t lksByte, int midiNote, int velocity, bool isCarrier) {
     int tl = int(baseTl & 0x7Fu);
     if (tl >= 127)
         return 0x7Fu;
 
-    const int lksHi = (lksByte >> 4) & 0x0F;
-    const int lksLo = lksByte & 0x0F;
-    const int delta = midiNote - 60;
-    if (delta > 0 && lksHi > 0)
-        tl += (lksHi * delta) / 28;
-    if (delta < 0 && lksLo > 0)
-        tl += (lksLo * (-delta)) / 28;
+    tl += signedLksOffset(lksByte, midiNote);
 
     if (isCarrier) {
         const int v = std::clamp(velocity, 1, 127);
@@ -552,7 +578,7 @@ void Pss680StandaloneFmEngine::triggerDrumPad(int set0to3, int pad0to7, float ve
     dv.waveIdx = waveId;
     dv.phase = 0.0f;
     dv.freq = rc.freq;
-    dv.pitchDecay = rc.pDecay;
+    dv.pitchDecay = std::pow(rc.pDecay, float(48000.0 / hostSampleRate_));
     dv.env = std::clamp(velocity01, 0.2f, 1.0f) * 0.52f;
     dv.envDecay = std::pow(rc.eDecay, float(48000.0 / hostSampleRate_));
     dv.noiseMix = rc.noise;

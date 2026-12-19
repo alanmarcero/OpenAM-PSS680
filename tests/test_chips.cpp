@@ -300,6 +300,32 @@ int main() {
             check(u.voice(0).op[1].egAtt > 0, "YM3420 RR=0 decays slowly (rate 2) instead of holding forever");
         }
         {
+            // PSS680-002: kReverbTail must not accelerate RR=0 from baseRate 2 to 20 once egAtt >= 0x0C0u.
+            Ym3420Opu dry, rev;
+            setupPureSineVoice(dry, 0, 0, false);
+            setupPureSineVoice(rev, 0, 0, true);
+            writeVoicePitch(dry, 0, 0x1800, 7);
+            writeVoicePitch(rev, 0, 0x1800, 7);
+            dry.writeReg(0x88, 0xFF); // RKS=3, AR=63 (fast reach past 0x0C0u while preserving baseRate=2)
+            rev.writeReg(0x88, 0xFF);
+            dry.writeReg(0xE8, 0x00); // D1L=0, RR=0
+            rev.writeReg(0xE8, 0x00);
+            dry.writeReg(0x08, 0x10);
+            rev.writeReg(0x08, 0x10);
+            for (int i = 0; i < 30; ++i) { (void)dry.clockSample(); (void)rev.clockSample(); }
+            dry.writeReg(0x08, 0x00);
+            rev.writeReg(0x08, 0x00);
+            bool enteredTail = false;
+            for (int i = 0; i < 20000 && !enteredTail; ++i) {
+                (void)dry.clockSample();
+                (void)rev.clockSample();
+                enteredTail = (rev.voice(0).op[1].egState == Ym3420Opu::EgState::kReverbTail);
+            }
+            for (int i = 0; i < 400; ++i) { (void)dry.clockSample(); (void)rev.clockSample(); }
+            check(enteredTail && rev.voice(0).op[1].egAtt == dry.voice(0).op[1].egAtt,
+                  "YM3420 kReverbTail preserves RR=0 baseRate 2 (identical trajectory to non-reverb)");
+        }
+        {
             Ym3420Opu u;
             u.writeReg(0x20, 0x40); u.writeReg(0x48, 0x01); u.writeReg(0x68, 0x00);
             u.writeReg(0x88, 0x3F); u.writeReg(0xA8, 0x3F); u.writeReg(0xC8, 0x00); u.writeReg(0xE8, 0x08);
