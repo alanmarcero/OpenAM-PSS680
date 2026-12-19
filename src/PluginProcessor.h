@@ -378,6 +378,7 @@ private:
     AuxDelayLine drAuxDelay_;
     bool auxLookaheadActive_ = false;
     PssMidiOutput<32768> midiOut_;
+    juce::MidiBuffer deferredMidi_;
     suite::PatchBankManager patchManager_{ "OpenAM-PSS680" };
     juce::File userBanksRoot_;
     juce::MemoryBlock lastSavedBlock_;

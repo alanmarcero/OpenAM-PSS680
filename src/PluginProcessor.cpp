@@ -857,10 +857,18 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     }
 
     // Clear incoming MIDI on try_to_lock miss so incoming notes never echo to MIDI OUT.
+    // Keep the events for the next block so a note-off is never lost.
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
     if (!lock.owns_lock()) {
+        for (const auto metadata : midiMessages)
+            deferredMidi_.addEvent(metadata.data, metadata.numBytes, 0);
         midiMessages.clear();
         return;
+    }
+    if (!deferredMidi_.isEmpty()) {
+        deferredMidi_.addEvents(midiMessages, 0, -1, 0);
+        midiMessages.swapWith(deferredMidi_);
+        deferredMidi_.clear();
     }
 
     const auto rt = rtSettings_.read();
