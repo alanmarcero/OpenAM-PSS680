@@ -259,6 +259,132 @@ int main() {
         check(board2.readCustomVoice(2) == testVoice, "v2 live state preserves TC5565 Custom Bank SRAM");
     }
 
+    // 6. PSS680-001: Clean-room signed/curved LKS in standalone FM engine
+    {
+        Pss680StandaloneFmEngine eng;
+        eng.prepare(48000.0);
+        auto evalModTl = [&](uint8_t baseTl, uint8_t lksByte, int note) {
+            VoicePatch vp = VoicePatch::makeDefault(0);
+            vp.bytes[3] = baseTl;
+            vp.bytes[4] = baseTl;
+            vp.bytes[5] = lksByte;
+            vp.bytes[6] = lksByte;
+            eng.reset();
+            eng.setVoicePatch(vp, false);
+            eng.setParam(ParamId::FxReverb, 0.0f);
+            eng.setParam(ParamId::FxDuet, 0.0f);
+            eng.noteOn(note, 127);
+            return int(eng.opu().voice(0).op[0].tl);
+        };
+
+        bool loBoostOk = true;
+        int prevLoTl = 0;
+        for (int row = 1; row <= 7; ++row) {
+            const int tl = evalModTl(40, uint8_t(row), 24);
+            if (tl >= 40 || (row > 1 && tl < prevLoTl))
+                loBoostOk = false;
+            prevLoTl = tl;
+        }
+        check(loBoostOk && evalModTl(40, 0x01, 36) < 40,
+              "LKS_LO rows 1..7 boost (lower TL) below note 60");
+
+        const int lo15At24 = evalModTl(40, 0x0F, 24) - 40;
+        std::printf("  LKS_LO=15 @ note 24 delta = %+d TL steps\n", lo15At24);
+        check(lo15At24 >= 33 && lo15At24 <= 37,
+              "LKS_LO=15 at note 24 adds ~35 TL steps");
+
+        check(evalModTl(40, 0x10, 102) < 32 && evalModTl(40, 0x20, 102) < 40 && evalModTl(40, 0x30, 102) < 40,
+              "LKS_HI rows 1..3 boost (lower TL) above note 60");
+
+        const int hi11At72 = evalModTl(40, 0xB0, 72) - 40;
+        const int hi15At72 = evalModTl(40, 0xF0, 72) - 40;
+        const int hi15At96 = evalModTl(40, 0xF0, 96) - 40;
+        std::printf("  LKS_HI=11 @72=%+d, LKS_HI=15 @72=%+d @96=%+d TL steps\n", hi11At72, hi15At72, hi15At96);
+        check(hi11At72 >= 0 && hi11At72 <= 3 && hi15At72 >= 0 && hi15At72 <= 5 && hi15At96 >= 22,
+              "LKS_HI rows 11..15 stay near 0 dB at note 72 and curve steeply up toward note 96");
+
+        check(evalModTl(127, 0x01, 24) == 127 && evalModTl(127, 0x10, 102) == 127 &&
+              evalModTl(5, 0x01, 24) == 0 && evalModTl(120, 0x0F, 24) == 127,
+              "LKS preserves baseTL=127 silence guard and clamps results to [0, 127]");
+    }
+
+    // 7. PSS680-003: Standalone drum pitchDecay scales identically across 44.1 / 48 / 96 / 192 kHz
+    {
+        auto measureDrumFreqWindow = [](double sr, int setIdx, int padIdx, double startMs, double endMs) {
+            Pss680StandaloneFmEngine eng;
+            eng.prepare(sr);
+            eng.setParam(ParamId::FxChorus, 0.0f);
+            eng.triggerDrumPad(setIdx, padIdx, 0.9f);
+            const int totalN = int(std::lround(sr * endMs / 1000.0));
+            const int startN = int(std::lround(sr * startMs / 1000.0));
+            const size_t nFrames = static_cast<size_t>(totalN);
+            std::vector<float> mainL(nFrames), mainR(nFrames);
+            std::vector<float> drumL(nFrames), drumR(nFrames);
+            eng.renderAudioMulti(mainL.data(), mainR.data(), nullptr, nullptr, drumL.data(), drumR.data(), totalN);
+            double bestHz = 0.0;
+            double bestMag = -1.0;
+            for (double f = 400.0; f <= 8000.0; f += 20.0) {
+                double re = 0.0;
+                double im = 0.0;
+                const double w = 6.28318530717958647692 * f / sr;
+                for (int i = std::max(0, startN); i < totalN; ++i) {
+                    const double s = drumL[static_cast<size_t>(i)];
+                    const double t = double(i - startN);
+                    re += s * std::cos(w * t);
+                    im += s * std::sin(w * t);
+                }
+                const double mag = re * re + im * im;
+                if (mag > bestMag) {
+                    bestMag = mag;
+                    bestHz = f;
+                }
+            }
+            return bestHz;
+        };
+
+        const double srs[4] = { 44100.0, 48000.0, 96000.0, 192000.0 };
+        double cuicaHz[4]{};
+        double tomCycleMs[4]{};
+        for (int i = 0; i < 4; ++i) {
+            cuicaHz[i] = measureDrumFreqWindow(srs[i], 2, 4, 42.0, 50.0);
+            // For SynTomH (350 Hz -> 118.6 Hz at 5 ms, hitting 42 Hz clamp soon after), measure time to first cycle
+            Pss680StandaloneFmEngine eng;
+            eng.prepare(srs[i]);
+            eng.setParam(ParamId::FxChorus, 0.0f);
+            eng.triggerDrumPad(1, 4, 0.9f);
+            const int totalN = int(std::lround(srs[i] * 0.015));
+            const size_t nFrames = static_cast<size_t>(totalN);
+            std::vector<float> mL(nFrames), mR(nFrames), dL(nFrames), dR(nFrames);
+            eng.renderAudioMulti(mL.data(), mR.data(), nullptr, nullptr, dL.data(), dR.data(), totalN);
+            const int minIdx = int(std::lround(srs[i] * 0.002));
+            bool armed = false;
+            int crossIdx = totalN;
+            for (int n = minIdx; n < totalN; ++n) {
+                if (dL[size_t(n)] < -0.05f)
+                    armed = true;
+                if (armed && dL[size_t(n - 1)] <= 0.0f && dL[size_t(n)] > 0.0f) {
+                    crossIdx = n;
+                    break;
+                }
+            }
+            tomCycleMs[i] = 1000.0 * double(crossIdx) / srs[i];
+        }
+        std::printf("  CuicaLo [42..50ms] Hz: 44.1k=%.1f 48k=%.1f 96k=%.1f 192k=%.1f\n",
+                    cuicaHz[0], cuicaHz[1], cuicaHz[2], cuicaHz[3]);
+        std::printf("  SynTomH 1st-cycle ms:  44.1k=%.2f 48k=%.2f 96k=%.2f 192k=%.2f\n",
+                    tomCycleMs[0], tomCycleMs[1], tomCycleMs[2], tomCycleMs[3]);
+        bool cuicaOk = cuicaHz[1] > 500.0;
+        bool tomOk = tomCycleMs[1] > 2.5 && tomCycleMs[1] < 10.0;
+        for (int i = 0; i < 4; ++i) {
+            if (std::abs(cuicaHz[i] - cuicaHz[1]) > cuicaHz[1] * 0.06)
+                cuicaOk = false;
+            if (std::abs(tomCycleMs[i] - tomCycleMs[1]) > 0.35)
+                tomOk = false;
+        }
+        check(cuicaOk, "Drum CuicaLo pitch sweep matches across 44.1 / 48 / 96 / 192 kHz");
+        check(tomOk, "Drum SynTomH pitch sweep matches across 44.1 / 48 / 96 / 192 kHz");
+    }
+
     std::printf("=== Standalone FM & Silicon Result: %s (%d failures) ===\n",
                 gFails == 0 ? "PASS" : "FAIL", gFails);
     return gFails == 0 ? 0 : 1;

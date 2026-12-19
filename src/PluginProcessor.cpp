@@ -564,6 +564,9 @@ void OpenAmPss680Processor::prepareToPlay(double sampleRate, int samplesPerBlock
         board_.prepare(sampleRate_);
         standaloneFm_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
+        fmAuxDelay_.reset();
+        drAuxDelay_.reset();
+        auxLookaheadActive_ = false;
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
         safetyLimiter_.setMode(mode);
         latency = suite::SafetyLimiter::latencyForMode(mode);
@@ -620,6 +623,9 @@ void OpenAmPss680Processor::sendAllTrackedNoteOffsLocked() {
     board_.allVoicesOff();
     standaloneFm_.allNotesOff(true);
     safetyLimiter_.reset();
+    fmAuxDelay_.reset();
+    drAuxDelay_.reset();
+    auxLookaheadActive_ = false;
 }
 
 void OpenAmPss680Processor::drainUiCommandsLocked() {
@@ -1111,9 +1117,28 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     }
 
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
-    safetyLimiter_.setMode(suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode));
+    const auto limMode = suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode);
+    safetyLimiter_.setMode(limMode);
     safetyLimiter_.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter_.process(outL, outR ? outR : outL, numSamples);
+
+    const bool lookahead = (limMode == suite::SafetyLimiter::Mode::Lookahead);
+    if (lookahead) {
+        if (!auxLookaheadActive_) {
+            fmAuxDelay_.reset();
+            drAuxDelay_.reset();
+        }
+        auto alignAux = [&](AuxDelayLine& delay, float* l, float* r) {
+            if (!l || !r) {
+                delay.reset();
+                return;
+            }
+            delay.process(l, r, numSamples);
+        };
+        alignAux(fmAuxDelay_, fmL, fmR);
+        alignAux(drAuxDelay_, drL, drR);
+    }
+    auxLookaheadActive_ = lookahead;
 
     auto& bridge = suite::StandaloneAudioBridge::instance();
     bridge.mixMetronomeIfEnabled(outL, outR ? outR : outL, numSamples, sampleRate_);
