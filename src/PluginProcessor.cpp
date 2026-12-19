@@ -587,6 +587,20 @@ void OpenAmPss680Processor::reset() {
     midiOut_.reset();
 }
 
+// JUCE ignores MIDI while the host bypasses the plugin, so release every note
+// once at the start of a bypass. The firmware plays the note-offs on resume.
+void OpenAmPss680Processor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    buffer.clear();
+    if (notesReleasedForBypass_)
+        return;
+    std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    if (!lock.owns_lock())
+        return;
+    deferredMidi_.clear();
+    sendAllTrackedNoteOffsLocked();
+    notesReleasedForBypass_ = true;
+}
+
 bool OpenAmPss680Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto mainOut = layouts.getMainOutputChannelSet();
     if (mainOut != juce::AudioChannelSet::stereo() && mainOut != juce::AudioChannelSet::mono())
@@ -870,6 +884,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         midiMessages.swapWith(deferredMidi_);
         deferredMidi_.clear();
     }
+    notesReleasedForBypass_ = false;
 
     const auto rt = rtSettings_.read();
     board_.setTurboMidi(rt.turboMidi);
