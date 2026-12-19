@@ -1116,17 +1116,28 @@ int runFullUiTests() {
                     synthRomDir.createDirectory();
                     std::vector<uint8_t> prog(pss680::Pss680Board::kProgRomSize, 0xEA); // NOP
                     // $8000: minimal 65C02 boot stub satisfying bootUntilReady() immediately:
-                    //   LDA #$40; STA $2516; LDA #$09; STA $2587; LDA #$3F; STA $1803; STA $1804; STA $1809; loop: JMP loop
+                    //   LDA #$40; STA $2516; LDA #$09; STA $2587; LDA #$3F; STA $1803; STA $1804; STA $1809
                     const uint8_t bootCode[] = {
                         0xA9, 0x40, 0x8D, 0x16, 0x25,
                         0xA9, 0x09, 0x8D, 0x87, 0x25,
                         0xA9, 0x3F, 0x8D, 0x03, 0x18, 0x8D, 0x04, 0x18, 0x8D, 0x09, 0x18,
-                        0x4C, 0x15, 0x80
+                        0xAD, 0x21, 0x03, 0x10, 0xFB, // $8015: poll RX ready
+                        0xAD, 0x20, 0x03, 0xC9, 0x93, // read byte, compare with channel 4 note-on
+                        0xD0, 0xF4,                   // BNE $8015
+                        0xAD, 0x21, 0x03, 0x10, 0xFB, 0xAD, 0x20, 0x03, // wait for pitch
+                        0xAD, 0x21, 0x03, 0x10, 0xFB, 0xAD, 0x20, 0x03  // wait for velocity
                     };
                     std::memcpy(prog.data(), bootCode, sizeof(bootCode));
-                    prog[0x0020] = 0x40; // RTI at $8020
+                    // The keyboard transmits on channel 1. Return the played C and a local G.
+                    size_t pc = sizeof(bootCode);
+                    for (int byte : {0x90, 60, 90, 67, 90, 0x80, 60, 0, 67, 0}) {
+                        prog[pc++] = 0xA9; prog[pc++] = uint8_t(byte);
+                        prog[pc++] = 0x8D; prog[pc++] = 0x28; prog[pc++] = 0x03;
+                    }
+                    prog[pc++] = 0x4C; prog[pc++] = 0x15; prog[pc++] = 0x80;
+                    prog[0x0080] = 0x40; // RTI at $8080
                     prog[0x7FFC] = 0x00; prog[0x7FFD] = 0x80; // Reset vector -> $8000
-                    prog[0x7FFE] = 0x20; prog[0x7FFF] = 0x80; // IRQ vector   -> $8020
+                    prog[0x7FFE] = 0x80; prog[0x7FFF] = 0x80; // IRQ vector   -> $8080
                     std::vector<uint8_t> wave(0x4000, 0x80);
                     synthRomDir.getChildFile("pss680_prog.bin").replaceWithData(prog.data(), prog.size());
                     synthRomDir.getChildFile("pss680_wave.bin").replaceWithData(wave.data(), wave.size());
@@ -1140,6 +1151,15 @@ int runFullUiTests() {
 
                     // Pump 1 block to flush any initial FIFO state
                     pumpBlocks(pHw, 1);
+                    // The first reply can arrive one block after a late note.
+                    juce::AudioBuffer<float> audio(2, 8192);
+                    juce::MidiBuffer notes, reply;
+                    notes.addEvent(juce::MidiMessage::noteOn(4, 60, uint8_t(100)), 8191);
+                    pHw.processBlock(audio, notes);
+                    pHw.processBlock(audio, reply);
+                    notes.addEvents(reply, 0, -1, 8192);
+                    check(notes.getNumEvents() == 2 && (*notes.begin()).getMessage().getNoteNumber() == 67,
+                          "MIDI OUT contains only the local G and its release");
                     pHw.uiSetParamValue(pss680::ParamId::Feedback, 6.0f);
                     pHw.copyPatchToClipboard();
                     pumpBlocks(pHw, 1);

@@ -480,6 +480,7 @@ bool OpenAmPss680Processor::tryLoadRomsFromZip(const juce::File& zipFile) {
     if (!board_.loadRoms(prog, wave))
         return false;
     board_.prepare(sampleRate_);
+    midiOut_.reset();
     board_.bootUntilReady();
     // Seed User Banks 1..5 in hardware SRAM with our curated banks.
     for (int b = 0; b < 5; ++b)
@@ -502,6 +503,7 @@ bool OpenAmPss680Processor::loadRomsFromFolderOrZip(const juce::File& fileOrDir)
         if (!board_.loadRomsFromDir(fileOrDir.getFullPathName().toStdString()))
             return false;
         board_.prepare(sampleRate_);
+        midiOut_.reset();
         board_.bootUntilReady();
         for (int b = 0; b < 5; ++b)
             board_.writeCustomVoiceSram(b, standaloneFm_.userBank(b).voice32());
@@ -570,7 +572,7 @@ void OpenAmPss680Processor::prepareToPlay(double sampleRate, int samplesPerBlock
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
         safetyLimiter_.setMode(mode);
         latency = suite::SafetyLimiter::latencyForMode(mode);
-        midiOutFramer_.reset();
+        midiOut_.reset();
         midiClockPhase_ = 0.0;
         hostWasPlaying_ = false;
     }
@@ -582,7 +584,7 @@ void OpenAmPss680Processor::releaseResources() {}
 void OpenAmPss680Processor::reset() {
     std::lock_guard<std::mutex> lock(boardMutex_);
     sendAllTrackedNoteOffsLocked();
-    midiOutFramer_.reset();
+    midiOut_.reset();
 }
 
 bool OpenAmPss680Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -786,6 +788,7 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 standaloneFm_.reset();
                 if (board_.isLoaded()) {
                     board_.reset(c.i1 != 0);
+                    midiOut_.reset();
                     board_.bootUntilReady();
                     setStatusTextLocked(c.i1 != 0 ? "Cold hardware reset (TC5565 SRAM cleared)"
                                                   : "Hardware warm reset complete");
@@ -838,11 +841,8 @@ void OpenAmPss680Processor::emitMidiClockIfNeededLocked(int numSamples, double b
 
 void OpenAmPss680Processor::flushMidiOutLocked(juce::MidiBuffer& outMidi) {
     uint8_t b = 0;
-    while (board_.popMidiOutByte(b)) {
-        if (b == 0xFE)
-            continue;
-        midiOutFramer_.pushByteToMidiBuffer(b, 0, outMidi);
-    }
+    while (board_.popMidiOutByte(b))
+        midiOut_.pushByte(b, 0, outMidi);
 }
 
 void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
@@ -942,7 +942,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         }
     };
 
-    auto handleMidi = [&](const juce::MidiMessage& msg) {
+    auto handleMidi = [&](const juce::MidiMessage& msg, int sampleOffset) {
         const uint8_t* raw = msg.getRawData();
         const int rawSize = msg.getRawDataSize();
         if (!raw || rawSize <= 0)
@@ -1057,6 +1057,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 
             if (useHardwareRoms) {
                 const uint8_t shaped[3] = { raw[0], uint8_t(mapped & 0x7F), vel };
+                midiOut_.hostNoteOn(shaped, sampleOffset, sampleRate_);
                 board_.sendMidiMessage(shaped, 3);
             }
             if (!useHardwareRoms)
@@ -1097,7 +1098,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             renderSegment(pos, eventSample - pos);
             pos = eventSample;
         }
-        handleMidi(metadata.getMessage());
+        handleMidi(metadata.getMessage(), eventSample);
     }
     if (pos < numSamples)
         renderSegment(pos, numSamples - pos);
@@ -1153,8 +1154,10 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     }
 
     midiMessages.clear();
-    if (useHardwareRoms)
+    if (useHardwareRoms) {
         flushMidiOutLocked(midiMessages);
+        midiOut_.endBlock(numSamples);
+    }
 
     const auto t1 = std::chrono::steady_clock::now();
     const double blockUs = (static_cast<double>(numSamples) / sampleRate_) * 1e6;
@@ -1402,6 +1405,7 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                     board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
                     if (board_.isLoaded()) {
                         board_.reset(false);
+                        midiOut_.reset();
                         board_.bootUntilReady();
                     }
                 }
@@ -1882,6 +1886,7 @@ bool OpenAmPss680Processor::importNvramBackup(const juce::File& file) {
     board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
     if (board_.isLoaded()) {
         board_.reset(false);
+        midiOut_.reset();
         board_.bootUntilReady();
     }
     publishSnapshotLocked();
