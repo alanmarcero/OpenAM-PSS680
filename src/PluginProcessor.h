@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PssMidiOutput.h"
 #include "Pss680Params.h"
 #include "emu/Pss680Board.h"
 #include "emu/Pss680Names.h"
@@ -11,7 +12,6 @@
 #include "suite/LastSessionState.h"
 #include "suite/LockFreeQueue.h"
 #include "suite/MidiCcMapping.h"
-#include "suite/MidiOutFramer.h"
 #include "suite/ParameterUndo.h"
 #include "suite/PatchBankManager.h"
 #include "suite/SafetyLimiter.h"
@@ -377,7 +377,7 @@ private:
     AuxDelayLine fmAuxDelay_;
     AuxDelayLine drAuxDelay_;
     bool auxLookaheadActive_ = false;
-    suite::MidiOutFramer<32768> midiOutFramer_;
+    PssMidiOutput<32768> midiOut_;
     suite::PatchBankManager patchManager_{ "OpenAM-PSS680" };
     juce::File userBanksRoot_;
     juce::MemoryBlock lastSavedBlock_;
