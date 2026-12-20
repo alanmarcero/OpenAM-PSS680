@@ -35,13 +35,20 @@ void StereoChorus::reset() {
 
 float StereoChorus::readDelay(float delaySamples) const {
     const int mask = int(buf_.size()) - 1;
-    float rpos = float(writePos_) - delaySamples;
+    const float maxDelay = float(buf_.size() - 4);
+    const float d = std::clamp(delaySamples, 2.0f, maxDelay);
+    float rpos = float(writePos_) - d;
     while (rpos < 0.0f) rpos += float(buf_.size());
     const int ip = int(rpos);
-    const int i0 = ip & mask;
-    const int i1 = (i0 + 1) & mask;
     const float frac = rpos - float(ip);
-    return buf_[size_t(i0)] + (buf_[size_t(i1)] - buf_[size_t(i0)]) * frac;
+    const float y0 = buf_[size_t((ip - 1) & mask)];
+    const float y1 = buf_[size_t(ip & mask)];
+    const float y2 = buf_[size_t((ip + 1) & mask)];
+    const float y3 = buf_[size_t((ip + 2) & mask)];
+    const float c1 = 0.5f * (y2 - y0);
+    const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * frac + c2) * frac + c1) * frac + y1;
 }
 
 void StereoChorus::processSample(float monoIn, float& outL, float& outR) {

@@ -565,6 +565,7 @@ void OpenAmPss680Processor::prepareToPlay(double sampleRate, int samplesPerBlock
         monoScratchR_.assign(static_cast<size_t>(std::clamp(samplesPerBlock, 4096, 65536)), 0.0f);
         board_.prepare(sampleRate_);
         standaloneFm_.prepare(sampleRate_);
+        masterGainRamp_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
         fmAuxDelay_.reset();
         drAuxDelay_.reset();
@@ -584,6 +585,7 @@ void OpenAmPss680Processor::releaseResources() {}
 void OpenAmPss680Processor::reset() {
     std::lock_guard<std::mutex> lock(boardMutex_);
     sendAllTrackedNoteOffsLocked();
+    masterGainRamp_.snap();
     midiOut_.reset();
 }
 
@@ -1130,9 +1132,10 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     masterVolume_.store(gain, std::memory_order_relaxed);
     const int stride = std::max(1, numSamples / 32);
     for (int i = 0; i < numSamples; ++i) {
-        outL[i] *= gain;
+        const float g = masterGainRamp_.next(gain);
+        outL[i] *= g;
         if (outR)
-            outR[i] *= gain;
+            outR[i] *= g;
         if ((i % stride) == 0) {
             scopeL_[size_t(scopeWriteIdx_)] = outL[i];
             scopeR_[size_t(scopeWriteIdx_)] = outR ? outR[i] : outL[i];
