@@ -527,6 +527,7 @@ bool OpenAmPss680Processor::loadRomsFromFolderOrZip(const juce::File& fileOrDir)
 }
 
 void OpenAmPss680Processor::autoDiscoverRoms() {
+    const bool skipAutoRom = juce::SystemStats::getEnvironmentVariable("OPENAM_PSS680_NOROM", {}) == "1";
     const auto cwd = juce::File::getCurrentWorkingDirectory();
     const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
     const auto docsDir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
@@ -544,12 +545,14 @@ void OpenAmPss680Processor::autoDiscoverRoms() {
     };
 
     for (const auto& dir : searchDirs) {
+        if (skipAutoRom)
+            break;
         if (dir.isDirectory() && loadRomsFromFolderOrZip(dir))
             return;
     }
 
     const auto dlZip = homeDir.getChildFile("Downloads").getChildFile("yamaha_pss680.zip");
-    if (dlZip.existsAsFile() && tryLoadRomsFromZip(dlZip))
+    if (!skipAutoRom && dlZip.existsAsFile() && tryLoadRomsFromZip(dlZip))
         return;
 
     std::lock_guard<std::mutex> lock(boardMutex_);
