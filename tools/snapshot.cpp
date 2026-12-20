@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -189,7 +190,8 @@ int runFullUiTests() {
     tempRoot.createDirectory();
 
     {
-        OpenAmPss680Processor proc;
+        auto procPtr = std::make_unique<OpenAmPss680Processor>();
+        auto& proc = *procPtr;
         proc.setStorageRootForTest(tempRoot);
         proc.setPlayConfigDetails(0, 2, 48000.0, 512);
         proc.prepareToPlay(48000.0, 512);
@@ -229,7 +231,8 @@ int runFullUiTests() {
         check(paramsXml != nullptr && !paramsXml->hasAttribute("tc5565_nvram_b64"),
               "NVRAM separated cleanly from APVTS XML");
 
-        OpenAmPss680Processor proc2;
+        auto proc2Ptr = std::make_unique<OpenAmPss680Processor>();
+        auto& proc2 = *proc2Ptr;
         proc2.setStorageRootForTest(tempRoot);
         proc2.setPlayConfigDetails(0, 2, 48000.0, 512);
         proc2.prepareToPlay(48000.0, 512);
@@ -268,7 +271,8 @@ int runFullUiTests() {
 
         // A held note must go silent once its note-off reaches the processor in a block it skips.
         auto tailAfterRelease = [&](auto&& sendNoteOff) {
-            OpenAmPss680Processor p;
+            auto pPtr = std::make_unique<OpenAmPss680Processor>();
+            auto& p = *pPtr;
             p.setStorageRootForTest(tempRoot);
             p.setPlayConfigDetails(0, 2, 48000.0, 512);
             p.prepareToPlay(48000.0, 512);
@@ -630,7 +634,8 @@ int runFullUiTests() {
         {
             // 11a. Bounded multi-bus & oversized mono block chunking (128, 2048, and 8192 > 4096 scratch)
             {
-                OpenAmPss680Processor monoProc;
+                auto monoProcPtr = std::make_unique<OpenAmPss680Processor>();
+                auto& monoProc = *monoProcPtr;
                 monoProc.setStorageRootForTest(tempRoot);
                 monoProc.setPlayConfigDetails(0, 2, 48000.0, 512);
                 monoProc.prepareToPlay(48000.0, 512);
@@ -680,7 +685,8 @@ int runFullUiTests() {
 
             // 11b. lockMasterSection preservation in setStateInformation (v2 & v1) + cold project recall
             {
-                OpenAmPss680Processor pUnlocked;
+                auto pUnlockedPtr = std::make_unique<OpenAmPss680Processor>();
+                auto& pUnlocked = *pUnlockedPtr;
                 pUnlocked.setStorageRootForTest(tempRoot);
                 pUnlocked.setPlayConfigDetails(0, 2, 48000.0, 512);
                 pUnlocked.prepareToPlay(48000.0, 512);
@@ -694,7 +700,8 @@ int runFullUiTests() {
                 juce::MemoryBlock blobUnlocked;
                 pUnlocked.getStateInformation(blobUnlocked);
 
-                OpenAmPss680Processor pLocked;
+                auto pLockedPtr = std::make_unique<OpenAmPss680Processor>();
+                auto& pLocked = *pLockedPtr;
                 pLocked.setStorageRootForTest(tempRoot);
                 pLocked.setPlayConfigDetails(0, 2, 48000.0, 512);
                 pLocked.prepareToPlay(48000.0, 512);
@@ -727,7 +734,8 @@ int runFullUiTests() {
                       "lockMasterSection (prevLock==true) preserves master section across legacy v1 recall");
 
                 // prevLock == false cold project recall restores locked project's master values cleanly
-                OpenAmPss680Processor pCold;
+                auto pColdPtr = std::make_unique<OpenAmPss680Processor>();
+                auto& pCold = *pColdPtr;
                 pCold.setStorageRootForTest(tempRoot);
                 pCold.setPlayConfigDetails(0, 2, 48000.0, 512);
                 pCold.prepareToPlay(48000.0, 512);
@@ -745,7 +753,8 @@ int runFullUiTests() {
             // 11c. User patch load, clipboard paste & initPatch preserve locked master + locked params,
             //      while Undo/Redo/A-B remain unblocked
             {
-                OpenAmPss680Processor pPatch;
+                auto pPatchPtr = std::make_unique<OpenAmPss680Processor>();
+                auto& pPatch = *pPatchPtr;
                 pPatch.setStorageRootForTest(tempRoot);
                 pPatch.setPlayConfigDetails(0, 2, 48000.0, 512);
                 pPatch.prepareToPlay(48000.0, 512);
@@ -847,7 +856,8 @@ int runFullUiTests() {
                 bool dirtyAfterV2 = false;
                 bool flushedOk = false;
                 {
-                    OpenAmPss680Processor pSess;
+                    auto pSessPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pSess = *pSessPtr;
                     pSess.setStorageRootForTest(tempRoot);
                     pSess.setPlayConfigDetails(0, 2, 48000.0, 512);
                     pSess.prepareToPlay(48000.0, 512);
@@ -871,7 +881,8 @@ int runFullUiTests() {
                       "LastSessionState::onExternalStateRestored() marks dirty outside suppressMarkingDirty() on v2 & v1 paths");
 
                 // Restart recall from persisted session file after clean processor shutdown
-                OpenAmPss680Processor pRestart;
+                auto pRestartPtr = std::make_unique<OpenAmPss680Processor>();
+                auto& pRestart = *pRestartPtr;
                 pRestart.setStorageRootForTest(tempRoot);
                 pRestart.setPlayConfigDetails(0, 2, 48000.0, 512);
                 pRestart.prepareToPlay(48000.0, 512);
@@ -944,7 +955,10 @@ int runFullUiTests() {
             {
                 // Stereo-to-mono chorus downmix accuracy & 5-ch (1 mono main + 2 FM + 2 Drums) routing
                 {
-                    OpenAmPss680Processor pStereo, pMono;
+                    auto pStereoPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pStereo = *pStereoPtr;
+                    auto pMonoPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pMono = *pMonoPtr;
                     pStereo.setStorageRootForTest(tempRoot);
                     pMono.setStorageRootForTest(tempRoot);
                     pStereo.setPlayConfigDetails(0, 2, 48000.0, 512);
@@ -1002,7 +1016,8 @@ int runFullUiTests() {
 
                 // Lookahead PDC latency preserved under lockMasterSection and recalled on cold load
                 {
-                    OpenAmPss680Processor pLa;
+                    auto pLaPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pLa = *pLaPtr;
                     pLa.setStorageRootForTest(tempRoot);
                     pLa.setPlayConfigDetails(0, 2, 48000.0, 512);
                     pLa.prepareToPlay(48000.0, 512);
@@ -1018,7 +1033,8 @@ int runFullUiTests() {
                     const int latLocked = pLa.getLatencySamples();
 
                     // Cold instance restores Lookahead latency (64 smp)
-                    OpenAmPss680Processor pColdLa;
+                    auto pColdLaPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pColdLa = *pColdLaPtr;
                     pColdLa.setStorageRootForTest(tempRoot);
                     pColdLa.setPlayConfigDetails(0, 2, 48000.0, 512);
                     pColdLa.prepareToPlay(48000.0, 512);
@@ -1031,7 +1047,8 @@ int runFullUiTests() {
 
                 // Stale MIDI CC performance overrides cleared before standaloneFm sync on v2, legacy v1, and patch load
                 {
-                    OpenAmPss680Processor pCc;
+                    auto pCcPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pCc = *pCcPtr;
                     pCc.setStorageRootForTest(tempRoot);
                     pCc.setPlayConfigDetails(0, 2, 48000.0, 512);
                     pCc.prepareToPlay(48000.0, 512);
@@ -1070,7 +1087,8 @@ int runFullUiTests() {
 
                 // Foreign/unrelated XML root tag must be rejected without mutating state or CC mappings/locks
                 {
-                    OpenAmPss680Processor pFor;
+                    auto pForPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pFor = *pForPtr;
                     pFor.setStorageRootForTest(tempRoot);
                     pFor.setPlayConfigDetails(0, 2, 48000.0, 512);
                     pFor.prepareToPlay(48000.0, 512);
@@ -1097,7 +1115,8 @@ int runFullUiTests() {
 
                 // User .pss680patch load clears dirty flag, pushes Undo point, and clamps OOB bank/patch metadata
                 {
-                    OpenAmPss680Processor pUser;
+                    auto pUserPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pUser = *pUserPtr;
                     pUser.setStorageRootForTest(tempRoot);
                     pUser.setPlayConfigDetails(0, 2, 48000.0, 512);
                     pUser.prepareToPlay(48000.0, 512);
@@ -1173,7 +1192,8 @@ int runFullUiTests() {
                     synthRomDir.getChildFile("pss680_prog.bin").replaceWithData(prog.data(), prog.size());
                     synthRomDir.getChildFile("pss680_wave.bin").replaceWithData(wave.data(), wave.size());
 
-                    OpenAmPss680Processor pHw;
+                    auto pHwPtr = std::make_unique<OpenAmPss680Processor>();
+                    auto& pHw = *pHwPtr;
                     pHw.setStorageRootForTest(tempRoot);
                     pHw.setPlayConfigDetails(0, 2, 48000.0, 512);
                     pHw.prepareToPlay(48000.0, 512);
@@ -1274,12 +1294,19 @@ int main(int argc, char** argv) {
         if (arg == "--out" && i + 1 < argc) { outPath = argv[++i]; continue; }
         if (!arg.startsWith("--")) { outPath = arg; continue; }
     }
-    (void)noRom;
+    if (noRom) {
+#if JUCE_WINDOWS
+        _putenv_s("OPENAM_PSS680_NOROM", "1");
+#else
+        setenv("OPENAM_PSS680_NOROM", "1", 1);
+#endif
+    }
 
     if (runTests)
         return runFullUiTests();
 
-    OpenAmPss680Processor proc;
+    auto procPtr = std::make_unique<OpenAmPss680Processor>();
+    auto& proc = *procPtr;
     proc.setPlayConfigDetails(0, 2, 48000.0, 512);
     proc.prepareToPlay(48000.0, 512);
 
