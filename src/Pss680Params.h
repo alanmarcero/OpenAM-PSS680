@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include "emu/Pss680Sysex.h"
 #include <algorithm>
 #include <array>
