@@ -96,6 +96,7 @@ public:
         styleBtn(abCopyBtn_, "Copy A/B", "Copy active slot into the other A/B slot");
         styleBtn(panicBtn_, "MIDI Panic", "All Sound Off / Silence stuck notes (Esc)");
         styleBtn(limBtn_, "Safety Limiter", "Cycle output safety limiter mode (Off / Soft / Brickwall / Lookahead)");
+        styleBtn(lockVolBtn_, "Lock Master", "Lock Master Volume & Safety Limiter across preset changes");
         styleBtn(wavBtn_, "Drag WAV", "Drag rendered audio preview clip to DAW");
         if (showMidiDrag_)
             styleBtn(midBtn_, "Drag MIDI", "Drag arpeggiator/sequencer MIDI clip to DAW");
@@ -134,11 +135,9 @@ public:
             if (!cb_.onZoomSelected)
                 return;
             const int id = zoomBox_.getSelectedId();
-            if (id == 999) {
+            if (id == 999)
                 cb_.onZoomSelected(-1.0f); // sentinel: fit to screen
-                return;
-            }
-            if (id > 0)
+            else if (id > 0)
                 cb_.onZoomSelected(static_cast<float>(id) / 100.0f);
         };
         addAndMakeVisible(zoomBox_);
@@ -160,6 +159,11 @@ public:
             limiterMode_ = (limiterMode_ + 1) % 4;
             updateLimiterLabel();
             if (cb_.onLimiterModeChanged) cb_.onLimiterModeChanged(limiterMode_);
+        };
+        lockVolBtn_.onClick = [this]() {
+            masterLocked_ = !masterLocked_;
+            updateThemeColors();
+            if (cb_.onMasterLockToggled) cb_.onMasterLockToggled(masterLocked_);
         };
         fxBtn_.onClick = [this]() { if (cb_.onTogglePostFx) cb_.onTogglePostFx(); };
         kbBtn_.onClick = [this]() { if (cb_.onToggleKeyboard) cb_.onToggleKeyboard(); };
@@ -239,15 +243,36 @@ public:
 
     void updateTelemetry(float peakL, float peakR, float grDb, bool clipped, int voices, float cpuPct)
     {
-        peakL_ = std::clamp(peakL, 0.0f, 1.5f);
-        peakR_ = std::clamp(peakR, 0.0f, 1.5f);
-        grDb_ = std::clamp(grDb, 0.0f, 24.0f);
-        clipped_ = clipped;
-        voices_ = std::max(0, voices);
-        cpuPct_ = std::clamp(cpuPct, 0.0f, 100.0f);
+        const float nextPeakL = std::clamp(peakL, 0.0f, 1.5f);
+        const float nextPeakR = std::clamp(peakR, 0.0f, 1.5f);
+        const float nextGrDb = std::clamp(grDb, 0.0f, 24.0f);
+        const int nextVoices = std::max(0, voices);
+        const float nextCpuPct = std::clamp(cpuPct, 0.0f, 100.0f);
+        const int prevCpuInt = static_cast<int>(std::round(cpuPct_));
+        const int nextCpuInt = static_cast<int>(std::round(nextCpuPct));
+        const bool prevGr = grDb_ > 0.3f;
+        const bool nextGr = nextGrDb > 0.3f;
+        const bool changed = std::abs(nextPeakL - peakL_) > 0.004f
+                          || std::abs(nextPeakR - peakR_) > 0.004f
+                          || (nextPeakL == 0.0f && peakL_ != 0.0f)
+                          || (nextPeakR == 0.0f && peakR_ != 0.0f)
+                          || prevGr != nextGr
+                          || clipped != clipped_
+                          || nextVoices != voices_
+                          || nextCpuInt != prevCpuInt
+                          || panicFlashTicks_ > 0;
         if (panicFlashTicks_ > 0)
             --panicFlashTicks_;
-        repaint(meterBounds_);
+        if (!changed)
+            return;
+        peakL_ = nextPeakL;
+        peakR_ = nextPeakR;
+        grDb_ = nextGrDb;
+        clipped_ = clipped;
+        voices_ = nextVoices;
+        cpuPct_ = nextCpuPct;
+        if (!meterBounds_.isEmpty())
+            repaint(meterBounds_);
     }
 
     void paint(juce::Graphics &g) override
@@ -350,7 +375,9 @@ public:
         panicBtn_.setBounds(r.removeFromRight(46));
         r.removeFromRight(gap * 2);
 
-        // Master Volume + Limiter
+        // Master Volume + Limiter + Lock
+        lockVolBtn_.setBounds(r.removeFromRight(36));
+        r.removeFromRight(2);
         limBtn_.setBounds(r.removeFromRight(48));
         r.removeFromRight(2);
         const int volW = std::min(76, std::max(44, r.getWidth() / 3));
@@ -389,6 +416,7 @@ private:
         applyBtn(abCopyBtn_, false);
         applyBtn(panicBtn_, false, true);
         applyBtn(limBtn_, limiterMode_ != 0);
+        applyBtn(lockVolBtn_, masterLocked_);
         applyBtn(wavBtn_, false);
         applyBtn(midBtn_, false);
         applyBtn(fxBtn_, postFxActive_);
@@ -411,7 +439,7 @@ private:
     juce::TextButton abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
     juce::TextButton panicBtn_{"PANIC"};
     juce::Slider volSlider_;
-    juce::TextButton limBtn_{"SOFT"};
+    juce::TextButton limBtn_{"SOFT"}, lockVolBtn_{"LCK"};
     WavDragButton wavBtn_{"WAV"};
     MidiDragButton midBtn_{"MID"};
     juce::TextButton fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
@@ -482,10 +510,13 @@ public:
             if (learning_) {
                 g.setColour(theme_.warn);
                 g.drawText("[LEARNING CC...]", r.removeFromLeft(110), juce::Justification::centredLeft, false);
-            }
-            if (!learning_ && cc_ >= 0) {
+            } else if (cc_ >= 0) {
                 g.setColour(theme_.ok);
                 g.drawText("CC " + juce::String(cc_), r.removeFromLeft(56), juce::Justification::centredLeft, false);
+            }
+            if (locked_) {
+                g.setColour(theme_.warn);
+                g.drawText("LOCKED", r.removeFromLeft(58), juce::Justification::centredLeft, false);
             }
         }
         g.setColour(theme_.muted);

@@ -49,6 +49,7 @@ public:
     void setCurrentVoiceIndex(int voice0to99, bool isCustomBank = false, int bankSlot0to4 = 0);
     void setCurrentStyleIndex(int style0to99);
     void setVoiceSelectMode(bool voiceMode);
+    bool pressKeypadDigit(int digit0to9, int& outCompletedValue, bool& outIsVoice);
     void setDrumSet(int set0to3);
     void toggleEffect(int eff0to5);
     void stepValue(int delta);
@@ -159,6 +160,7 @@ private:
     int   accompMode_       = 0;
     uint8_t orchMask_       = 0x0Fu;
     bool  voiceSelectMode_  = true;
+    int   pendingKeypadTens_= -1;
     bool  customBankActive_ = false;
     int   activeBankSlot_   = 0;
     uint32_t recentDrums_   = 0;

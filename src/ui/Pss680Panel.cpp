@@ -261,10 +261,13 @@ void Pss680Panel::rebuildLayout() {
     // SONG MEMORY (x = 410..536, y = 200..352): CHORD 1..5, MELODY 1..5, RECORD
     for (int i = 0; i < 5; ++i) {
         const float by = 228.0f + float(i) * 24.5f;
-        addBtn({ 418.0f, by, 34.0f, 15.0f }, "sm_chord_" + std::to_string(i), [this] { proc_.uiPressStartStop(); });
-        addBtn({ 464.0f, by, 34.0f, 15.0f }, "sm_mel_" + std::to_string(i), [this] { proc_.uiPressStartStop(); });
+        addBtn({ 418.0f, by, 34.0f, 15.0f }, "sm_chord_" + std::to_string(i),
+               [this] { proc_.uiSetStatusHint("Song Memory Chord tracks require hardware sequencer"); });
+        addBtn({ 464.0f, by, 34.0f, 15.0f }, "sm_mel_" + std::to_string(i),
+               [this] { proc_.uiSetStatusHint("Song Memory Melody tracks require hardware sequencer"); });
     }
-    addBtn({ 506.0f, 228.0f, 26.0f, 22.0f }, "sm_rec", [this] { proc_.uiPressStartStop(); });
+    addBtn({ 506.0f, 228.0f, 26.0f, 22.0f }, "sm_rec",
+           [this] { proc_.uiSetStatusHint("Song Memory Record requires hardware sequencer"); });
 
     // EFFECT (x = 544..638, y = 200..352): 5 vertical + DUET beside VIBRATO
     static constexpr pss680::ParamId kFxParamIds[6] = {
@@ -336,8 +339,10 @@ void Pss680Panel::rebuildLayout() {
     keyboardRect_   = { 142.0f, 396.0f, 1278.0f, 166.0f };
 
     // ---- Tier 3: Lower-Front Apron (Custom Drummer + 13 Powder-Blue Pads + Percussion Set A-D) ----
-    addBtn({ 28.0f, 594.0f, 62.0f, 22.0f }, "cd_prog", [this] { proc_.uiPressStartStop(); });
-    addBtn({ 102.0f, 594.0f, 62.0f, 22.0f }, "cd_play", [this] { proc_.uiPressStartStop(); });
+    addBtn({ 28.0f, 594.0f, 62.0f, 22.0f }, "cd_prog",
+           [this] { proc_.uiSetStatusHint("Custom Drummer Prog/End requires hardware sequencer"); });
+    addBtn({ 102.0f, 594.0f, 62.0f, 22.0f }, "cd_play",
+           [this] { proc_.uiSetStatusHint("Custom Drummer Play requires hardware sequencer"); });
 
     const float padY = 592.0f;
     const float padW = 70.0f;
@@ -1568,6 +1573,13 @@ void Pss680Panel::mouseDoubleClick(const juce::MouseEvent& e) {
         }
     }
     if (volumeSliderRect_.expanded(4.0f).contains(pt)) {
+        if (draggingVolume_) {
+            draggingVolume_ = false;
+            proc_.uiSetParamValue(pss680::ParamId::MasterVolume, 0.90f);
+            proc_.uiEndParamGesture("master_volume");
+            triggerRepaint();
+            return;
+        }
         proc_.uiBeginParamGesture("master_volume");
         proc_.uiSetParamValue(pss680::ParamId::MasterVolume, 0.90f);
         proc_.uiEndParamGesture("master_volume");
@@ -1678,6 +1690,8 @@ void Pss680Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhe
     }
 
     if (volumeSliderRect_.expanded(4.0f).contains(pt)) {
+        if (draggingVolume_)
+            return;
         const float step = e.mods.isShiftDown() ? 0.01f : 0.05f;
         const float dir = (wheel.deltaY > 0.0f) ? 1.0f : -1.0f;
         const float cur = proc_.uiGetParamValue(pss680::ParamId::MasterVolume);
@@ -1808,13 +1822,24 @@ uint64_t Pss680Panel::computeVisualFingerprint(const OpenAmPss680Processor::UiSn
         if (s.keysDown[i]) h = hashMix(h, i + 77);
     for (size_t i = 0; i < 8; ++i)
         h = hashMix(h, uint64_t(std::lround(s.padGlow[i] * 100.0f)));
+    for (uint8_t b : s.panel.activeVoiceBytes)
+        h = hashMix(h, b);
+    for (char c : s.patchDisplayName)
+        h = hashMix(h, uint64_t(static_cast<unsigned char>(c)));
+    h = hashMix(h, uint64_t(s.activeEditBank));
+    h = hashMix(h, uint64_t(std::lround(proc_.uiGetParamValue(pss680::ParamId::FmLevel) * 1000.0f)));
+    h = hashMix(h, uint64_t(std::lround(proc_.uiGetParamValue(pss680::ParamId::DrumLevel) * 1000.0f)));
+    h = hashMix(h, uint64_t(std::lround(proc_.uiGetParamValue(pss680::ParamId::PortamentoSpeed) * 10.0f)));
+    h = hashMix(h, uint64_t(proc_.uiGetParamValue(pss680::ParamId::AnalogLpf) >= 0.5f ? 1 : 0));
     h = hashMix(h, uint64_t(proc_.midiCc().revision()));
     h = hashMix(h, uint64_t(proc_.isPatchDirty() ? 1 : 0));
     h = hashMix(h, uint64_t(proc_.abActiveSlot()));
+    h = hashMix(h, uint64_t((proc_.canUndo() ? 1 : 0) | (proc_.canRedo() ? 2 : 0)));
     return h;
 }
 
 void Pss680Panel::timerCallback() {
+    proc_.syncPendingUiStateOnMessageThread();
     if (stepHoldDelta_ != 0) {
         ++stepHoldTicks_;
         if (stepHoldTicks_ > 12 && (stepHoldTicks_ % 3) == 0)
@@ -1837,13 +1862,16 @@ void Pss680Panel::openRomChooser() {
     fileChooser_ = std::make_unique<juce::FileChooser>(
         "Select Yamaha PSS-680 ROM folder, yamaha_pss680.zip, or .bin file",
         juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.zip;*.bin;*.rom");
+    juce::Component::SafePointer<Pss680Panel> safe(this);
     fileChooser_->launchAsync(
         juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
             | juce::FileBrowserComponent::canSelectDirectories,
-        [this](const juce::FileChooser& fc) {
+        [safe](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
             const auto f = fc.getResult();
             if (f.exists())
-                proc_.loadRomsFromFolderOrZip(f);
+                safe->proc_.loadRomsFromFolderOrZip(f);
         });
 }
 
@@ -1851,12 +1879,15 @@ void Pss680Panel::openSysexLoader() {
     fileChooser_ = std::make_unique<juce::FileChooser>(
         "Import PSS-680 SysEx (.syx), MIDI (.mid), or Patch Pack (.zip)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.syx;*.mid;*.midi;*.zip;*.pss680patch");
+    juce::Component::SafePointer<Pss680Panel> safe(this);
     fileChooser_->launchAsync(
         juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this](const juce::FileChooser& fc) {
+        [safe](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
             const auto f = fc.getResult();
             if (f.existsAsFile())
-                proc_.importPatchFile(f);
+                safe->proc_.importPatchFile(f);
         });
 }
 
@@ -1865,12 +1896,15 @@ void Pss680Panel::openSysexSaver() {
         "Save Active FM Voice as Yamaha PSS-680 Format 00H SysEx (.syx)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pss680_voice.syx"),
         "*.syx");
+    juce::Component::SafePointer<Pss680Panel> safe(this);
     fileChooser_->launchAsync(
         juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-        [this](const juce::FileChooser& fc) {
+        [safe](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
             const auto f = fc.getResult();
             if (f != juce::File())
-                proc_.saveCustomBankSysexFile(f, snap_.activeEditBank);
+                safe->proc_.saveCustomBankSysexFile(f, safe->snap_.activeEditBank);
         });
 }
 

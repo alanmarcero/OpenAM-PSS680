@@ -413,7 +413,21 @@ void Pss680EditorDeck::paint(juce::Graphics& g, const OpenAmPss680Processor::UiS
         }
 
         if (s.kind == ControlKind::Toggle) {
-            const bool on = (val >= 0.5f);
+            bool on = (val >= 0.5f);
+            if (snap.romsLoaded) {
+                int fxBit = -1;
+                switch (s.paramId) {
+                    case pss680::ParamId::FxVibrato:    fxBit = 0; break;
+                    case pss680::ParamId::FxSustain:    fxBit = 1; break;
+                    case pss680::ParamId::FxReverb:     fxBit = 2; break;
+                    case pss680::ParamId::FxPortamento: fxBit = 3; break;
+                    case pss680::ParamId::FxChorus:     fxBit = 4; break;
+                    case pss680::ParamId::FxDuet:       fxBit = 5; break;
+                    default: break;
+                }
+                if (fxBit >= 0)
+                    on = ((snap.panel.effectLeds & (1u << fxBit)) != 0) || (fxBit == 4 && snap.panel.stereoChorusHw);
+            }
             drawElastomerButton(g, s.bounds, on ? pal::kCapDarkLit : pal::kCapDark, false, hov, 3.5f);
             drawRedBloomLed(g, { s.bounds.getX() + 12.0f, s.bounds.getCentreY() }, 3.4f, on, 0.95f);
             g.setColour(on ? juce::Colours::white : pal::kSilkWhite);
@@ -513,6 +527,12 @@ bool Pss680EditorDeck::handleMouseDoubleClick(juce::Point<float> logicalPt, cons
         return false;
     const auto& s = slots_[static_cast<size_t>(idx)];
     const auto& sp = pss680::paramSpec(s.paramId);
+    if (draggingSlot_ == idx) {
+        proc_.uiSetParamValue(s.paramId, sp.defaultVal);
+        endActiveGesture();
+        return true;
+    }
+    endActiveGesture();
     proc_.uiBeginParamGesture(sp.apvtsId);
     proc_.uiSetParamValue(s.paramId, sp.defaultVal);
     proc_.uiEndParamGesture(sp.apvtsId);
@@ -541,7 +561,7 @@ bool Pss680EditorDeck::handleMouseMove(juce::Point<float> logicalPt) {
 
 bool Pss680EditorDeck::handleMouseWheel(juce::Point<float> logicalPt, const juce::MouseEvent& e,
                                         const juce::MouseWheelDetails& wheel, bool scrollEnabled) {
-    if (!scrollEnabled || wheel.deltaY == 0.0f)
+    if (!scrollEnabled || wheel.deltaY == 0.0f || draggingSlot_ >= 0)
         return false;
     const int idx = hitTestSlot(logicalPt);
     if (idx < 0)

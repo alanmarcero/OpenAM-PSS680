@@ -21,6 +21,8 @@
 class MidiCcMapping
 {
 public:
+    struct Entry;
+
     struct MappingInfo
     {
         juce::String paramId;
@@ -669,6 +671,7 @@ private:
 
     static_assert(std::atomic<Binding>::is_always_lock_free);
 
+public:
     struct Entry final : juce::AudioProcessorParameter::Listener
     {
         Entry(juce::RangedAudioParameter &param, const std::atomic<float> &host)
@@ -694,8 +697,8 @@ private:
 
         float effectiveValue() const noexcept
         {
-            const float value = binding.load().value;
-            return std::isfinite(value) ? value : raw.load();
+            const float value = binding.load(std::memory_order_relaxed).value;
+            return std::isfinite(value) ? value : raw.load(std::memory_order_relaxed);
         }
 
         juce::RangedAudioParameter &parameter;
@@ -704,6 +707,28 @@ private:
         std::atomic<CcRange> range{CcRange{}};
         std::atomic<bool> locked{false};
     };
+
+    const Entry *findEntry(const std::atomic<float> *raw) const noexcept
+    {
+        if (raw == nullptr)
+            return nullptr;
+        const auto found = byRaw_.find(raw);
+        return found != byRaw_.end() ? found->second : nullptr;
+    }
+
+    const Entry *findEntry(juce::StringRef id) const noexcept
+    {
+        return find(id);
+    }
+
+    static float valueForEntry(const Entry *entry, const std::atomic<float> *fallback = nullptr) noexcept
+    {
+        if (entry != nullptr)
+            return entry->effectiveValue();
+        return fallback != nullptr ? fallback->load(std::memory_order_relaxed) : 0.0f;
+    }
+
+private:
 
     void setNormalizedParam(Entry &entry, float norm01)
     {

@@ -140,6 +140,8 @@ public:
     void uiClearAllKeys();
     void uiReboot(bool clearNvram = false);
     void uiTriggerBulkDump();
+    void uiSetStatusHint(const char* text);
+    void syncPendingUiStateOnMessageThread();
     void uiBeginParamGesture(const juce::String& id);
     void uiEndParamGesture(const juce::String& id);
     void uiSetParamValue(pss680::ParamId id, float plainVal);
@@ -340,6 +342,7 @@ private:
     std::atomic<float> pitchBendAtomic_{ 0.0f };
     std::atomic<float> modWheelAtomic_{ 0.0f };
     std::atomic<bool> syncingParams_{ false };
+    std::atomic<bool> pendingApvtsSync_{ false };
     std::atomic<bool> patchDirty_{ false };
     std::atomic<bool> hwChannelFilterTouched_{ false };
     std::atomic<int> savedEditorW_{ 0 };
@@ -369,6 +372,12 @@ private:
 
     juce::AudioProcessorValueTreeState apvts_;
     MidiCcMapping midiCc_{ apvts_ };
+    std::array<const MidiCcMapping::Entry*, pss680::kParamCount> ccEntries_{};
+    const MidiCcMapping::Entry* ccMasterVolume_ = nullptr;
+    std::array<float, pss680::kParamCount> lastEffectiveVals_{};
+    bool effectiveValsInit_ = false;
+    uint8_t lastRomVoice_ = 0xFFu;
+    std::array<uint8_t, 32> lastRomVoiceBytes_{};
     suite::StateUndoManager undo_;
     suite::AbCompareSlots abSlots_;
     suite::ExtendedSettings extSettings_;
