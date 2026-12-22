@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include "dsp/StereoChorus.h"
 #include "emu/Cpu65c02.h"
 #include "emu/Ym3419Ryp7.h"

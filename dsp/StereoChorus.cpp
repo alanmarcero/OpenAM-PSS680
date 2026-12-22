@@ -1,3 +1,4 @@
+#include <cstddef>
 #include "dsp/StereoChorus.h"
 #include <algorithm>
 #include <cmath>
