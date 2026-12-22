@@ -135,7 +135,12 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
         auditionTicksRemaining_ = 9; // ~450 ms @ 20 Hz
     };
     cb.onSavePatch = [this](const juce::String& name, const juce::String& cat) {
-        proc_.saveCurrentPatchToUserBank(name, "user_default", cat);
+        const auto bankId = (patchBrowser_ != nullptr && patchBrowser_->selectedBankId().isNotEmpty())
+            ? patchBrowser_->selectedBankId()
+            : juce::String("user_default");
+        proc_.saveCurrentPatchToUserBank(name, bankId, cat);
+        if (patchBrowser_ != nullptr)
+            patchBrowser_->reload();
     };
     cb.onSavePatchAs = cb.onSavePatch;
     cb.onRevertPatch = [this] { proc_.revertToSavedPatch(); };
@@ -148,13 +153,16 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
             "Import PSS-680 SysEx (.syx/.mid), Patches, or ROM ZIP",
             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
             "*.syx;*.mid;*.midi;*.pss680patch;*.zip;*.bin;*.rom");
+        juce::Component::SafePointer<OpenAmPss680Editor> safe(this);
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectMultipleItems,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe](const juce::FileChooser& fc) {
+                                      if (safe == nullptr)
+                                          return;
                                       for (const auto& f : fc.getResults())
-                                          proc_.importPatchFile(f);
-                                      proc_.rebuildPatchManagerBanks();
-                                      if (patchBrowser_)
-                                          patchBrowser_->reload();
+                                          safe->proc_.importPatchFile(f);
+                                      safe->proc_.rebuildPatchManagerBanks();
+                                      if (safe->patchBrowser_)
+                                          safe->patchBrowser_->reload();
                                   });
     };
     cb.onExportSyx = [this] {
@@ -162,11 +170,14 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
             "Export PSS-680 Format 00H SysEx (.syx)",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pss680_voice.syx"),
             "*.syx");
+        juce::Component::SafePointer<OpenAmPss680Editor> safe(this);
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe](const juce::FileChooser& fc) {
+                                      if (safe == nullptr)
+                                          return;
                                       const auto f = fc.getResult();
                                       if (f != juce::File())
-                                          proc_.saveCustomBankSysexFile(f, 0);
+                                          safe->proc_.saveCustomBankSysexFile(f, 0);
                                   });
     };
     cb.onExportZip = [this] {
@@ -174,11 +185,14 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
             "Export PSS-680 Patch Pack (.zip)",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAM-PSS680-Pack.zip"),
             "*.zip");
+        juce::Component::SafePointer<OpenAmPss680Editor> safe(this);
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe](const juce::FileChooser& fc) {
+                                      if (safe == nullptr)
+                                          return;
                                       const auto f = fc.getResult();
                                       if (f != juce::File())
-                                          proc_.exportPatchPackZip(f);
+                                          safe->proc_.exportPatchPackZip(f);
                                   });
     };
     cb.onCreateUserBank = [this](const juce::String& n) { proc_.createUserPatchBank(n); if (patchBrowser_) patchBrowser_->reload(); };
@@ -216,33 +230,42 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
         fileChooser_ = std::make_unique<juce::FileChooser>(
             "Select yamaha_pss680.zip or ROM file",
             juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.zip;*.bin;*.rom");
+        juce::Component::SafePointer<OpenAmPss680Editor> safe(this);
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe](const juce::FileChooser& fc) {
+                                      if (safe == nullptr)
+                                          return;
                                       const auto f = fc.getResult();
                                       if (f.exists())
-                                          proc_.loadRomsFromFolderOrZip(f);
+                                          safe->proc_.loadRomsFromFolderOrZip(f);
                                   });
     };
     romInfo.onBackupNvram = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
             "Save PSS-680 TC5565 8KB SRAM Backup",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pss680_nvram.bin"), "*.bin");
+        juce::Component::SafePointer<OpenAmPss680Editor> safe(this);
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe](const juce::FileChooser& fc) {
+                                      if (safe == nullptr)
+                                          return;
                                       const auto f = fc.getResult();
                                       if (f != juce::File())
-                                          proc_.exportNvramBackup(f);
+                                          safe->proc_.exportNvramBackup(f);
                                   });
     };
     romInfo.onRestoreNvram = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
             "Restore PSS-680 TC5565 8KB SRAM Backup",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.bin");
+        juce::Component::SafePointer<OpenAmPss680Editor> safe(this);
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe](const juce::FileChooser& fc) {
+                                      if (safe == nullptr)
+                                          return;
                                       const auto f = fc.getResult();
                                       if (f.existsAsFile())
-                                          proc_.importNvramBackup(f);
+                                          safe->proc_.importNvramBackup(f);
                                   });
     };
 

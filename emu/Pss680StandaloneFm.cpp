@@ -153,6 +153,7 @@ void Pss680StandaloneFmEngine::reset() {
     hasLastNote_ = false;
     meterPeakL_ = 0.0f;
     meterPeakR_ = 0.0f;
+    pendingKeypadTens_ = -1;
     recentDrums_ = 0;
     writeGlobalLfoRegs();
 }
@@ -709,6 +710,7 @@ void Pss680StandaloneFmEngine::setCurrentVoiceIndex(int voice0to99, bool isCusto
     customBankActive_ = isCustomBank;
     activeBankSlot_ = std::clamp(bankSlot0to4, 0, 4);
     voiceSelectMode_ = true;
+    pendingKeypadTens_ = -1;
     if (!isCustomBank)
         currentVoice_ = std::clamp(voice0to99, 0, 99);
 }
@@ -716,10 +718,32 @@ void Pss680StandaloneFmEngine::setCurrentVoiceIndex(int voice0to99, bool isCusto
 void Pss680StandaloneFmEngine::setCurrentStyleIndex(int style0to99) {
     currentStyle_ = std::clamp(style0to99, 0, 99);
     voiceSelectMode_ = false;
+    pendingKeypadTens_ = -1;
 }
 
 void Pss680StandaloneFmEngine::setVoiceSelectMode(bool voiceMode) {
     voiceSelectMode_ = voiceMode;
+    pendingKeypadTens_ = -1;
+}
+
+bool Pss680StandaloneFmEngine::pressKeypadDigit(int digit0to9, int& outCompletedValue, bool& outIsVoice) {
+    if (digit0to9 < 0 || digit0to9 > 9)
+        return false;
+    if (pendingKeypadTens_ < 0) {
+        pendingKeypadTens_ = digit0to9;
+        customBankActive_ = false;
+        return false;
+    }
+    const int value = pendingKeypadTens_ * 10 + digit0to9;
+    pendingKeypadTens_ = -1;
+    customBankActive_ = false;
+    outCompletedValue = value;
+    outIsVoice = voiceSelectMode_;
+    if (voiceSelectMode_)
+        currentVoice_ = value;
+    else
+        currentStyle_ = value;
+    return true;
 }
 
 void Pss680StandaloneFmEngine::setDrumSet(int set0to3) {
@@ -788,10 +812,11 @@ void Pss680StandaloneFmEngine::toggleOrchMute(int orch0to3) {
 
 void Pss680StandaloneFmEngine::updateDisplayStrings(Pss680Board::PanelState& st) const {
     char lbuf[8]{};
-    if (customBankActive_) {
+    if (pendingKeypadTens_ >= 0) {
+        std::snprintf(lbuf, sizeof(lbuf), "%d-", pendingKeypadTens_);
+    } else if (customBankActive_) {
         std::snprintf(lbuf, sizeof(lbuf), "b%d", activeBankSlot_ + 1);
-    }
-    if (!customBankActive_) {
+    } else {
         const int num = voiceSelectMode_ ? currentVoice_ : currentStyle_;
         std::snprintf(lbuf, sizeof(lbuf), "%02d", std::clamp(num, 0, 99));
     }
