@@ -136,25 +136,30 @@ OpenAmPss680Processor::OpenAmPss680Processor()
     rtSettings_.publish(extSettings_.rt);
 
     loadBundledPresetBanks();
-    autoDiscoverRoms();
-
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
-        if (!presetBanks_.empty() && !presetBanks_[0].presets.empty()) {
-            const auto& p0 = presetBanks_[0].presets[0].patch;
-            standaloneFm_.setVoicePatch(p0, true);
+        if (presetBanks_.size() > 6 && !presetBanks_[6].presets.empty()) {
+            activeBankIdx_.store(6, std::memory_order_relaxed);
+            activePatchIdx_.store(0, std::memory_order_relaxed);
+            const auto& p0 = presetBanks_[6].presets[0].patch;
+            standaloneFm_.setVoicePatch(p0, false);
+            standaloneFm_.setCurrentVoiceIndex(0, true, 0);
             pendingPatch_ = p0;
             syncApvtsFromVoicePatch(p0, false);
+            setPatchDisplayNameLocked(presetBanks_[6].presets[0].name.c_str());
         }
-        // Seed User Banks 1..5 with 5 curated open-web presets on cold boot.
         for (int b = 0; b < 5; ++b) {
             if (presetBanks_.size() > 4 && size_t(b) < presetBanks_[4].presets.size()) {
                 const auto& bp = presetBanks_[4].presets[static_cast<size_t>(b)].patch;
                 standaloneFm_.setUserBank(b, bp);
-                if (!board_.isLoaded())
-                    board_.writeCustomVoiceSram(b, bp.voice32());
+                board_.writeCustomVoiceSram(b, bp.voice32());
             }
         }
+    }
+    autoDiscoverRoms();
+
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
         publishSnapshotLocked();
     }
 
@@ -296,6 +301,20 @@ void OpenAmPss680Processor::loadBundledPresetBanks() {
     imported.name = "Imported";
     imported.readOnly = false;
     presetBanks_.push_back(std::move(imported));
+
+    // Bank 6 (Default Bank in PatchBankManager & cold boot): Alan M Bank A (100 1-hop translated voices)
+    loadBank("alan_m_bank_a", "Alan M Bank A", true,
+             Pss680PresetData::Alan_M_PSS680_Bank_A_syx, Pss680PresetData::Alan_M_PSS680_Bank_A_syxSize,
+             Pss680PresetData::Alan_M_PSS680_Bank_A_names_txt, Pss680PresetData::Alan_M_PSS680_Bank_A_names_txtSize, false);
+
+    if (presetBanks_.size() > 6 && presetBanks_[6].presets.size() >= 5 && presetBanks_.size() > 4) {
+        for (size_t s = 0; s < 5 && s < presetBanks_[4].presets.size(); ++s) {
+            presetBanks_[4].presets[s].patch = presetBanks_[6].presets[s].patch;
+            presetBanks_[4].presets[s].patch.setSlot(static_cast<uint8_t>(s));
+            presetBanks_[4].presets[s].name = "Bank " + std::to_string(s + 1) + ": " + presetBanks_[6].presets[s].name;
+            presetBanks_[4].presets[s].category = presetBanks_[6].presets[s].category;
+        }
+    }
 }
 
 pss680::VoicePatch OpenAmPss680Processor::applyLockedParamsToPatch(pss680::VoicePatch patch) const {
@@ -557,6 +576,8 @@ bool OpenAmPss680Processor::tryLoadRomsFromZip(const juce::File& zipFile) {
     // Seed User Banks 1..5 in hardware SRAM with our curated banks.
     for (int b = 0; b < 5; ++b)
         board_.writeCustomVoiceSram(b, standaloneFm_.userBank(b).voice32());
+    if (activeBankIdx_.load(std::memory_order_relaxed) != 0)
+        board_.selectCustomVoiceBank(1);
     loadedRomPath_ = zipFile.getFullPathName();
     loadedRomSha256_ = sha;
     loadedRomCrc32_ = crc;
@@ -2217,7 +2238,16 @@ void OpenAmPss680Processor::setStorageRootForTest(const juce::File& tempRoot) {
 void OpenAmPss680Processor::rebuildPatchManagerBanks() {
     std::vector<suite::BankRecord> banks;
 
+    std::vector<size_t> bankOrder;
+    if (presetBanks_.size() > 6)
+        bankOrder.push_back(6);
     for (size_t bi = 0; bi < presetBanks_.size(); ++bi) {
+        if (bi != 6)
+            bankOrder.push_back(bi);
+    }
+
+    for (size_t ord = 0; ord < bankOrder.size(); ++ord) {
+        const size_t bi = bankOrder[ord];
         const auto& src = presetBanks_[bi];
         suite::BankRecord b;
         b.id = juce::String(src.id);
@@ -2226,14 +2256,14 @@ void OpenAmPss680Processor::rebuildPatchManagerBanks() {
                : (bi == 5) ? suite::BankKind::User
                            : suite::BankKind::Factory;
         b.readOnly = src.readOnly;
-        b.originalIndex = static_cast<int>(bi);
+        b.originalIndex = static_cast<int>(ord);
 
         for (size_t pi = 0; pi < src.presets.size(); ++pi) {
             const auto& pe = src.presets[pi];
             suite::PatchRecord r;
             r.uri = b.id + "::" + juce::String(static_cast<int>(pi)).paddedLeft('0', 3);
             r.bankId = b.id;
-            r.bankIndex = static_cast<int>(bi);
+            r.bankIndex = static_cast<int>(ord);
             r.slotIndex = static_cast<int>(pi);
             r.name = juce::String(pe.name);
             // Store native category and map cleanly to Title-Case standard category.

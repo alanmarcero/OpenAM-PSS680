@@ -108,6 +108,8 @@ if(PSS680_BUILD_PLUGIN)
         HEADER_NAME "Pss680PresetData.h"
         NAMESPACE Pss680PresetData
         SOURCES
+            presets/Alan_M_PSS680_Bank_A.syx
+            presets/Alan_M_PSS680_Bank_A_names.txt
             presets/pss680_factory_100.syx
             presets/pss680_factory_100_names.txt
             presets/keri_ferenc_100.syx
