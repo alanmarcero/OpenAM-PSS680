@@ -19,6 +19,7 @@ project(OpenAMPSS680 VERSION ${PSS680_VERSION} LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options($<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:CXX>>:/Zc:lambda>)
 
 include(CTest)
 enable_testing()
@@ -178,6 +179,7 @@ if(PSS680_BUILD_PLUGIN)
             Pss680PresetData
             juce::juce_audio_utils
             juce::juce_gui_extra
+            $<$<PLATFORM_ID:Linux>:atomic>
         PUBLIC
             juce::juce_recommended_config_flags)
 
@@ -210,6 +212,7 @@ if(PSS680_BUILD_PLUGIN)
             Pss680PresetData
             juce::juce_audio_utils
             juce::juce_gui_extra
+            $<$<PLATFORM_ID:Linux>:atomic>
             juce::juce_recommended_config_flags)
         add_test(NAME pss680_ui_suite_checks COMMAND OpenAmPss680Shot --demo --norom --test-ui)
     endif()
