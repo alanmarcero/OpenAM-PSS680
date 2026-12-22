@@ -1273,6 +1273,9 @@ int runFullUiTests() {
 } // namespace
 
 int main(int argc, char** argv) {
+#if JUCE_LINUX
+    juce::JUCEApplicationBase::createInstance = []() -> juce::JUCEApplicationBase* { return nullptr; };
+#endif
     juce::ScopedJuceInitialiser_GUI gui;
 
     bool runTests = false;
