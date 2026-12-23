@@ -606,7 +606,7 @@ void Pss680StandaloneFmEngine::renderSynthDrumsSample(float& outL, float& outR) 
             dv.phase -= 1.0f;
         dv.freq = std::clamp(dv.freq * dv.pitchDecay, 42.0f, 8000.0f);
         dv.env *= dv.envDecay;
-        if (dv.env < 0.0008f)
+        if (dv.env < 1.0e-5f)
             dv.active = false;
     }
 }

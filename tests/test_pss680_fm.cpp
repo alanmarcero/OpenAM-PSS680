@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -383,6 +384,71 @@ int main() {
         }
         check(cuicaOk, "Drum CuicaLo pitch sweep matches across 44.1 / 48 / 96 / 192 kHz");
         check(tomOk, "Drum SynTomH pitch sweep matches across 44.1 / 48 / 96 / 192 kHz");
+    }
+
+    // 8. Smooth release tails across 10 ms RMS windows for YM3420 OPU (TL > 0) and standalone percussion
+    {
+        Pss680StandaloneFmEngine eng;
+        eng.prepare(48000.0);
+        VoicePatch vp = VoicePatch::makeDefault(0);
+        vp.bytes[3] = 127; // Modulator silent (pure carrier measurement)
+        vp.bytes[4] = 28;  // Carrier TL=28 (-21 dB)
+        vp.bytes[8] = 0x3F;
+        vp.bytes[10] = 0x00;
+        vp.bytes[12] = 0x00;
+        vp.bytes[14] = 0x08; // Smooth RR=8
+        eng.setVoicePatch(vp, false);
+        eng.setParam(ParamId::FxChorus, 0.0f);
+        eng.setParam(ParamId::FxReverb, 0.0f);
+        eng.setParam(ParamId::FxSustain, 0.0f);
+
+        constexpr int kWin = 480; // 10 ms @ 48 kHz
+        std::vector<float> winL(kWin), winR(kWin);
+        std::vector<float> holdL(kWin * 8), holdR(kWin * 8);
+        eng.noteOn(60, 95);
+        eng.renderAudioMulti(holdL.data(), holdR.data(), nullptr, nullptr, nullptr, nullptr, kWin * 8);
+        eng.noteOff(60);
+
+        std::vector<double> fmDb(75);
+        std::generate(fmDb.begin(), fmDb.end(), [&] {
+            eng.renderAudioMulti(winL.data(), winR.data(), nullptr, nullptr, nullptr, nullptr, kWin);
+            const double sumSq = std::inner_product(winL.begin(), winL.end(), winL.begin(), 0.0)
+                               + std::inner_product(winR.begin(), winR.end(), winR.begin(), 0.0);
+            const double rms = std::sqrt(sumSq / static_cast<double>(2 * kWin));
+            return 20.0 * std::log10(std::max(rms, 1.0e-9));
+        });
+        const auto fmCliff = std::adjacent_find(fmDb.begin(), fmDb.end(), [](double prev, double next) {
+            return prev > -85.0 && (prev - next) > 12.0;
+        });
+        const auto fmSpike = std::adjacent_find(fmDb.begin(), fmDb.end(), [](double prev, double next) {
+            return next > -90.0 && (next - prev) > 2.0;
+        });
+        const auto fmTail = std::count_if(fmDb.begin(), fmDb.end(), [](double db) {
+            return db < -60.0 && db > -90.0;
+        });
+        check(fmDb.front() > -38.0 && fmDb.back() < -92.0
+              && fmCliff == fmDb.end() && fmSpike == fmDb.end() && fmTail >= 5,
+              "YM3420 OPU / Standalone FM release fades smoothly through <-60 dB to silence with zero cliff");
+
+        // Standalone crash cymbal decay must fade smoothly past -80 dB without cutting off at -56 dB
+        eng.allNotesOff(true);
+        eng.triggerDrumPad(1, 7, 0.9f);
+        std::vector<double> drumDb(60);
+        std::generate(drumDb.begin(), drumDb.end(), [&] {
+            eng.renderAudioMulti(winL.data(), winR.data(), nullptr, nullptr, nullptr, nullptr, kWin);
+            const double sumSq = std::inner_product(winL.begin(), winL.end(), winL.begin(), 0.0)
+                               + std::inner_product(winR.begin(), winR.end(), winR.begin(), 0.0);
+            const double rms = std::sqrt(sumSq / static_cast<double>(2 * kWin));
+            return 20.0 * std::log10(std::max(rms, 1.0e-9));
+        });
+        const auto drumCliff = std::adjacent_find(drumDb.begin(), drumDb.end(), [](double prev, double next) {
+            return prev > -80.0 && (prev - next) > 10.0;
+        });
+        const auto drumTail = std::count_if(drumDb.begin(), drumDb.end(), [](double db) {
+            return db < -65.0 && db > -88.0;
+        });
+        check(drumDb.front() > -30.0 && drumCliff == drumDb.end() && drumTail >= 4,
+              "Standalone percussion decay fades smoothly through <-65 dB without early cutoff");
     }
 
     std::printf("=== Standalone FM & Silicon Result: %s (%d failures) ===\n",
