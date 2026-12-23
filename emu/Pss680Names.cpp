@@ -5,7 +5,7 @@ namespace pss680 {
 
 namespace {
 
-// Verbatim 1988 Yamaha PortaSound PSS-680 Operating Manual p. 40 voice list (00-99).
+// Verbatim 1988 PSS-680 Operating Manual p. 40 voice list (00-99).
 constexpr std::array<const char*, 100> kVoiceNames = {
     "Synth Brass",        "Jazz Organ",          "Pipe Organ 1",        "Piano 1",             "Harpsichord 1",
     "Electric Piano 1",   "Celesta",             "Vibraphone",          "Marimba 1",           "Steel Drum 1",
@@ -53,7 +53,7 @@ constexpr std::array<const char*, 100> kVoiceCategories = {
     "Choir",      "Choir",      "FX",         "Lead",       "Lead",
 };
 
-// Verbatim 1988 Yamaha PortaSound PSS-680 Operating Manual p. 40 style list (00-99).
+// Verbatim 1988 PSS-680 Operating Manual p. 40 style list (00-99).
 constexpr std::array<const char*, 100> kStyleNames = {
     "Rhythm & Blues 1",      "Rhythm & Blues 2",      "Slow Blues",            "Gospel",                "Disco",
     "Rap",                   "Safari",                "Fusion 1",              "Fusion 2",              "16Beat 1",
@@ -77,7 +77,7 @@ constexpr std::array<const char*, 100> kStyleNames = {
     "Street Organ",          "Hawaiian",              "Mandolin Band",         "Chanson",               "Barbershop Quartet",
 };
 
-// Verbatim 1988 Yamaha PortaSound PSS-680 Operating Manual p. 15 percussion sets A-D.
+// Verbatim 1988 PSS-680 Operating Manual p. 15 percussion sets A-D.
 constexpr std::array<std::array<const char*, 8>, 4> kDrumPadNames = {{
     { "Rim shot",   "Snare low",  "Tom low",        "Tom mid",        "Tom hi",        "Brush",         "Brush hit",    "Ride cymbal" },
     { "Bass drum",  "Snare hi",   "Synth tom low",  "Synth tom mid",  "Synth tom hi",  "Hi-hat closed", "Hi-hat open",  "Crash cymbal" },

@@ -11,7 +11,7 @@
 
 namespace pss680 {
 
-// Hardware-level Yamaha PortaSound PSS-680 Mainboard Emulator.
+// Hardware-level PSS-680 Mainboard Emulator.
 // Executes XE416D00 65C02 firmware + XE405B00 PCM wave ROM across YM3420BF, YM3419B,
 // XE415A0 Gate Array, TC5565APL-12 8 KB SRAM, and YM3420 Port D Stereo Chorus.
 class Pss680Board {

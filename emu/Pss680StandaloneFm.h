@@ -10,7 +10,7 @@ namespace pss680 {
 
 // Pure C++17 standalone 12-voice FM + Stereo Chorus + fallback percussion engine.
 // Drives real Ym3420Opu hardware silicon directly from 33-byte Format 00H patches
-// whenever proprietary Yamaha ROMs are not supplied.
+// whenever proprietary ROMs are not supplied.
 class Pss680StandaloneFmEngine {
 public:
     static constexpr int kNumVoices = Ym3420Opu::kNumVoices;

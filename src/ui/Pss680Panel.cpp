@@ -666,37 +666,17 @@ void Pss680Panel::paintStaticFaceplate(juce::Graphics& g) const {
     g.setColour(juce::Colour(0x20FFFFFF));
     g.fillRect(14.0f, 568.5f, float(kLogicalW) - 28.0f, 1.0f);
 
-    // Far-left CUSTOM DRUMMER header & iconic YAMAHA / hollow PortaSound PSS-680 brand mark
+    // Far-left CUSTOM DRUMMER header & OPENAM / PSS-680 brand mark
     g.setColour(pal::kSilkGold);
     g.setFont(res_.condensedBold(9.5f));
     g.drawText("CUSTOM DRUMMER", 24, 574, 150, 12, juce::Justification::centredLeft, false);
 
-#if defined(PSS680_TRADEMARK_FREE) && PSS680_TRADEMARK_FREE
-    g.setColour(pal::kYamahaGold);
+    g.setColour(pal::kBrandGold);
     g.setFont(res_.displayBrand(19.0f));
-    g.drawText("OpenAM", 24, 648, 160, 24, juce::Justification::centredLeft, false);
-    g.setColour(pal::kSilkBlue);
-    g.setFont(res_.semiCondensedBold(14.5f));
-    g.drawText("PSS-680 FM", 24, 673, 160, 18, juce::Justification::centredLeft, false);
-#else
-    g.setColour(pal::kYamahaGold);
-    g.setFont(res_.displayBrand(19.5f));
-    g.drawText("YAMAHA", 24, 648, 160, 24, juce::Justification::centredLeft, false);
-    // Authentic hollow-outlined powder-blue PortaSound signature lettering
-    {
-        juce::GlyphArrangement ga;
-        ga.addLineOfText(res_.semiCondensedBold(14.5f), "PortaSound", 24.0f, 687.0f);
-        juce::Path outline;
-        ga.createPath(outline);
-        g.setColour(pal::kSilkBlue.withAlpha(0.18f));
-        g.fillPath(outline);
-        g.setColour(pal::kSilkBlue.brighter(0.18f));
-        g.strokePath(outline, juce::PathStrokeType(0.95f));
-    }
+    g.drawText("OPENAM", 24, 648, 160, 24, juce::Justification::centredLeft, false);
     g.setColour(pal::kSilkWhite);
-    g.setFont(res_.condensedBold(15.0f));
-    g.drawText("PSS-680", 110, 673, 72, 17, juce::Justification::centredLeft, false);
-#endif
+    g.setFont(res_.condensedBold(16.0f));
+    g.drawText("PSS-680", 24, 673, 140, 18, juce::Justification::centredLeft, false);
     g.setColour(pal::kSilkBlue.withAlpha(0.88f));
     g.setFont(res_.condensedBold(7.8f));
     g.drawText("STEREO  PCM RHYTHM  MIDI  FM VOICE BANK", 24, 694, 168, 12, juce::Justification::centredLeft, false);
@@ -731,7 +711,7 @@ void Pss680Panel::paintTopUtilityBar(juce::Graphics& g, const OpenAmPss680Proces
     g.fillRect(0.0f, float(kTopBarH - 1), float(kLogicalW), 1.0f);
 
     // Left badge
-    g.setColour(pal::kYamahaGold);
+    g.setColour(pal::kBrandGold);
     g.setFont(res_.displayBrand(11.5f));
     g.drawText("OpenAM-PSS680", 12, 4, 128, 26, juce::Justification::centredLeft, false);
 
@@ -1210,7 +1190,7 @@ void Pss680Panel::paintLowerPadApron(juce::Graphics& g, const OpenAmPss680Proces
         g.drawText(juce::String(p + 1), int(pr.getX() + 5.0f), int(pr.getY() + 3.5f), 14, 11,
                    juce::Justification::centredLeft, false);
 
-        // Minimalist 1988 Yamaha PortaSound percussion pictogram centered on pad cushion
+        // Minimalist 1988 PSS-680 percussion pictogram centered on pad cushion
         const juce::Rectangle<float> iconBox(pr.getCentreX() - 16.0f, pr.getY() + 12.0f, 32.0f, 26.0f);
         drawDrumPictogram(g, iconBox, activeSet, p, juce::Colour(0xFF16253C).withAlpha(0.78f));
 
@@ -1860,7 +1840,7 @@ void Pss680Panel::timerCallback() {
 
 void Pss680Panel::openRomChooser() {
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Select Yamaha PSS-680 ROM folder, yamaha_pss680.zip, or .bin file",
+        "Select PSS-680 ROM folder, .zip, or .bin file",
         juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.zip;*.bin;*.rom");
     juce::Component::SafePointer<Pss680Panel> safe(this);
     fileChooser_->launchAsync(
@@ -1893,7 +1873,7 @@ void Pss680Panel::openSysexLoader() {
 
 void Pss680Panel::openSysexSaver() {
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Save Active FM Voice as Yamaha PSS-680 Format 00H SysEx (.syx)",
+        "Save Active FM Voice as PSS-680 Format 00H SysEx (.syx)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pss680_voice.syx"),
         "*.syx");
     juce::Component::SafePointer<Pss680Panel> safe(this);

@@ -13,7 +13,7 @@
 
 namespace pss680ui {
 
-// Picture-esque 1988 Yamaha PortaSound PSS-680 hardware faceplate + unified 34px utility bar
+// Picture-esque 1988 PSS-680 hardware faceplate + unified 34px utility bar
 // + left-cheek Pitch/Mod wheels + 61 mini keys + 13 powder-blue apron pads + collapsible FM Editor Deck.
 class Pss680Panel : public juce::Component,
                     private juce::Timer {

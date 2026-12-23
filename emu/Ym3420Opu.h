@@ -5,7 +5,7 @@
 
 namespace pss680 {
 
-// Hardware-level Yamaha YM3420BF ("OPU") 12-voice, 2-operator FM Tone Generator
+// Hardware-level YM3420BF ("OPU") 12-voice, 2-operator FM Tone Generator
 // with 4x 12-bit hardware timers and global LFO.
 // Master clock: 5.500 MHz, FM sample rate: 57,291.6667 Hz, Timer rate: 28,645.8333 Hz.
 class Ym3420Opu {

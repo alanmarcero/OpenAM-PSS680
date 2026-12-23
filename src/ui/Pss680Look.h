@@ -10,7 +10,7 @@ inline constexpr float kLightX = -0.354f;
 inline constexpr float kLightY = -0.612f;
 inline constexpr float kLightZ =  0.707f;
 
-// 1988 Yamaha PortaSound PSS-680 authentic material palette.
+// 1988 PSS-680 authentic material palette.
 namespace pal {
     inline const juce::Colour kStudioBg      { 0xFF0E1014 };
     inline const juce::Colour kTopBarBg      { 0xFF14171D };
@@ -48,7 +48,7 @@ namespace pal {
     inline const juce::Colour kDisplayGlass  { 0xFF150406 };
     inline const juce::Colour kDisplayGhost  { 0xFF270A0D };
 
-    inline const juce::Colour kYamahaGold    { 0xFFE0AD48 };
+    inline const juce::Colour kBrandGold     { 0xFFE0AD48 };
     inline const juce::Colour kKeyWhiteTop   { 0xFFF3F4F6 };
     inline const juce::Colour kKeyWhiteBot   { 0xFFDCE0E6 };
     inline const juce::Colour kKeyBlackTop   { 0xFF262A30 };

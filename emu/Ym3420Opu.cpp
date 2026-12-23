@@ -588,7 +588,7 @@ float Ym3420Opu::clockSample() {
         mod.lastOut = modOut;
 
         Operator& car = v.op[1];
-        // evalOperator outputs ±8168 (<<2) vs standard Yamaha ±4084 (<<1), so >>2 gives exact ±4*pi max mod index
+        // evalOperator outputs ±8168 (<<2) vs standard ±4084 (<<1), so >>2 gives exact ±4*pi max mod index
         const uint32_t carPhase10 = (car.phase >> 13) + uint32_t(modOut >> 2);
         const int32_t carOut = evalOperator(car, carPhase10, car.amEn ? chAmAtt : 0);
         car.lastOut = carOut;
