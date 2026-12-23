@@ -178,7 +178,7 @@ void Ym3420Opu::allKeysOff(bool immediateSilence) {
                 continue;
             }
             if (v.op[o].egState != EgState::kOff)
-                v.op[o].egState = EgState::kRelease;
+                v.op[o].egState = (v.op[o].egReverb && v.op[o].egAtt >= 0x0C0u) ? EgState::kReverbTail : EgState::kRelease;
         }
     }
 }
@@ -230,7 +230,7 @@ void Ym3420Opu::updateKeyOn(int voiceIdx, int opIdx, bool on) {
     if (!on && op.keyOn) {
         op.keyOn = false;
         if (op.egState != EgState::kOff)
-            op.egState = EgState::kRelease;
+            op.egState = (op.egReverb && op.egAtt >= 0x0C0u) ? EgState::kReverbTail : EgState::kRelease;
     }
 }
 
@@ -517,16 +517,16 @@ int32_t Ym3420Opu::evalOperator(const Operator& op, uint32_t phase10, uint16_t a
     if ((op.sinTbl & 0x01u) != 0)
         logSin <<= 1;
 
-    const uint32_t totalAtt = uint32_t(op.egAtt) + uint32_t(op.tl << 3) + uint32_t(amAtt);
-    if (totalAtt >= 0x3FFu)
+    if (op.egState == EgState::kOff && op.egAtt >= 0x3FFu)
         return 0;
 
+    const uint32_t totalAtt = uint32_t(op.egAtt) + uint32_t(op.tl << 3) + uint32_t(amAtt);
     const uint32_t env = logSin + (totalAtt << 2);
     const uint32_t shift = env >> 8;
-    if (shift >= 14)
+    if (shift >= 21)
         return 0;
 
-    const int32_t mag = int32_t(expTable_[env & 0xFFu] << 2) >> shift;
+    const int32_t mag = int32_t(expTable_[env & 0xFFu] << 9) >> shift;
     return neg ? -mag : mag;
 }
 
@@ -582,20 +582,20 @@ float Ym3420Opu::clockSample() {
         Operator& mod = v.op[0];
         const int32_t fbMod = (v.feedback > 0) ? ((mod.fb0 + mod.fb1) >> (10 - v.feedback)) : 0;
         const uint32_t modPhase10 = (mod.phase >> 13) + uint32_t(fbMod);
-        const int32_t modOut = evalOperator(mod, modPhase10, mod.amEn ? chAmAtt : 0);
+        const int32_t modOut = evalOperator(mod, modPhase10, mod.amEn ? chAmAtt : 0) >> 7;
         mod.fb1 = mod.fb0;
         mod.fb0 = modOut;
         mod.lastOut = modOut;
 
         Operator& car = v.op[1];
-        // evalOperator outputs ±8168 (<<2) vs standard ±4084 (<<1), so >>2 gives exact ±4*pi max mod index
+        // modOut is 14-bit signed (±8168), so >>2 gives exact ±4*pi max mod index while carOut keeps 21-bit tail resolution
         const uint32_t carPhase10 = (car.phase >> 13) + uint32_t(modOut >> 2);
         const int32_t carOut = evalOperator(car, carPhase10, car.amEn ? chAmAtt : 0);
-        car.lastOut = carOut;
+        car.lastOut = carOut >> 7;
         sum += carOut;
     }
 
-    const float out = float(sum) * (1.0f / (8192.0f * 1.35f));
+    const float out = float(sum) * (1.0f / (8192.0f * 128.0f * 1.35f));
     float y = out - dcX1_ + 0.9991f * dcY1_;
     if (std::abs(y) < 1.0e-24f) y = 0.0f;
     dcX1_ = out;
@@ -611,7 +611,7 @@ uint16_t Ym3420Opu::activeVoiceMask() const {
     for (int i = 0; i < kNumVoices; ++i) {
         const auto& v = voices_[static_cast<size_t>(i)];
         const auto& car = v.op[1];
-        if (v.outEnable && car.egState != EgState::kOff && car.egAtt < 0x380u)
+        if (v.outEnable && car.egState != EgState::kOff && car.egAtt < 0x3FFu)
             mask |= uint16_t(1u << i);
     }
     return mask;
@@ -621,11 +621,9 @@ float Ym3420Opu::voiceLevel(int idx) const {
     if (idx < 0 || idx >= kNumVoices)
         return 0.0f;
     const auto& v = voices_[static_cast<size_t>(idx)];
-    if (!v.outEnable || v.op[1].egState == EgState::kOff)
+    if (!v.outEnable || v.op[1].egState == EgState::kOff || v.op[1].egAtt >= 0x3FFu)
         return 0.0f;
     const uint32_t att = uint32_t(v.op[1].egAtt) + uint32_t(v.op[1].tl << 3);
-    if (att >= 0x3FFu)
-        return 0.0f;
     const float db = -float(att) * 0.09375f;
     return std::clamp(std::pow(10.0f, db / 20.0f), 0.0f, 1.0f);
 }
