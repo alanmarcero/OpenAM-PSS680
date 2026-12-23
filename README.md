@@ -10,14 +10,15 @@ Unofficial preservation project: not made, endorsed, or supported by Yamaha Corp
 
 ## Two Operating Modes: Cold-Boot Standalone FM or BYOR Hardware ROM
 
-OpenAM-PSS680 plays immediately on cold boot with **zero proprietary ROMs required**, powered by **259 pre-bundled open-web Yamaha PSS-680 / PSS-x80 72-byte Format `00H` FM presets** driving the real 12-voice `YM3420BF` ("OPU") silicon model and Stereo Chorus. Whenever you supply your own legally dumped `XE416D00` + `XE405B00` ROMs, the plugin seamlessly switches to full cycle-locked 65C02 firmware + `YM3419B` 32-wave PCM drum emulation while continuing to load any bundled or imported Format `00H` preset into TC5565 SRAM / User Banks `1-5`.
+OpenAM-PSS680 plays immediately on cold boot with **zero proprietary ROMs required**, powered by **359 pre-bundled Yamaha PSS-680 / PSS-x80 72-byte Format `00H` FM presets** (led on startup by **`Alan M Bank A`**) driving the real 12-voice `YM3420BF` ("OPU") silicon model and Stereo Chorus. Whenever you supply your own legally dumped `XE416D00` + `XE405B00` ROMs, the plugin seamlessly switches to full cycle-locked 65C02 firmware + `YM3419B` 32-wave PCM drum emulation while continuing to load any bundled or imported Format `00H` preset into TC5565 SRAM / User Banks `1-5`.
 
-### Pre-Bundled Open-Web Presets (259 Verified Voices, Zero ROMs)
+### Pre-Bundled Presets (359 Verified Voices, Zero ROMs)
 
-All 259 voices are strictly validated 72-byte Yamaha Format `00H` (`F0 43 76 00 ... F7`) SysEx packets with exact two's-complement checksums and zero duplicates (see [presets/README.md](presets/README.md) and [docs/SYSEX.md](docs/SYSEX.md) for sources, SHA-256 hashes, and upstream attributions):
+All 359 voices are strictly validated 72-byte Yamaha Format `00H` (`F0 43 76 00 ... F7`) SysEx packets with exact two's-complement checksums and zero duplicates (see [presets/README.md](presets/README.md) and [docs/SYSEX.md](docs/SYSEX.md) for sources, SHA-256 hashes, and upstream attributions):
 
 | Bank | Voices | Source & Notes |
 |---|---|---|
+| `Alan M Bank A` | 100 | Default startup bank — 100 2-operator FM voices translated by Alan Marcero from his SH-01A, Slim Phatty, Prophet '08, NL2X, and JP-08 banks. |
 | `PSS-680 Factory 00-99` | 100 | Yamaha 1988 factory SysEx voice dumps re-indexed into authentic 1988 PSS-680 `00..99` order (`00 Synth Brass` through `99 Sine Wave`). |
 | `Keri Ferenc 100` | 100 | Keri Ferenc original PSS-x80 custom voices (`100/100` valid). |
 | `Alfonse Music 34` | 34 | Alfonse Music custom PSS-x80 voices (7 Ctrlr nibble-corrupted `.syx` files excluded). |
