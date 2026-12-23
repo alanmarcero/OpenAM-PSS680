@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.3 - 2026-12-23
+
+### Fixed
+- Allow headless UI teardown test enough dispatch time on macOS runners for `PopupMenu` modal dismissal before assertion.
+
 ## 2.0.2 - 2026-12-23
 
 ### Fixed & Changed
