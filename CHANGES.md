@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.4 - 2026-12-23
+
+### Fixed
+- Dismiss active `PopupMenu`s directly in `~OpenAmPss680Editor()` and wait past the macOS fade-out timer before asserting modal teardown in `pss680_ui_suite_checks`.
+
 ## 2.0.3 - 2026-12-23
 
 ### Fixed

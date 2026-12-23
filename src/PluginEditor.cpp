@@ -39,6 +39,7 @@ OpenAmPss680Editor::OpenAmPss680Editor(OpenAmPss680Processor& proc)
 
 OpenAmPss680Editor::~OpenAmPss680Editor() {
     stopTimer();
+    juce::PopupMenu::dismissAllActiveMenus();
     if (auditionKeyActive_) {
         proc_.uiSetKeyboardKey(24, false, 0);
         auditionKeyActive_ = false;
