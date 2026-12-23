@@ -94,7 +94,7 @@ DropClassification classifyDroppedFiles(const juce::StringArray& files) {
     if (!out.anySupported)
         return out;
     if (out.hasRom && !out.hasSysex && !out.hasMidi) {
-        out.bannerText = "DROP YAMAHA PSS-680 ROMS (XE416D00 + XE405B00)";
+        out.bannerText = "DROP PSS-680 ROMS (XE416D00 + XE405B00)";
         return out;
     }
     if ((out.hasSysex || out.hasMidi) && !out.hasRom) {
@@ -2195,7 +2195,7 @@ suite::HardwareRomInfo OpenAmPss680Processor::buildHardwareRomInfo() const {
     std::lock_guard<std::mutex> lock(boardMutex_);
     suite::HardwareRomInfo info;
     info.isHardwareEmulator = true;
-    info.expectedFiles = "Yamaha PSS-680: 256 KB Prog ROM (XE416D00) + 256 KB Wave ROM (XE405B00)";
+    info.expectedFiles = "PSS-680: 256 KB Prog ROM (XE416D00) + 256 KB Wave ROM (XE405B00)";
     info.loadedPath = loadedRomPath_;
     info.sha256 = juce::String(loadedRomSha256_);
     info.crc32Hex = board_.isLoaded() ? juce::String::formatted("0x%08X", loadedRomCrc32_) : "";

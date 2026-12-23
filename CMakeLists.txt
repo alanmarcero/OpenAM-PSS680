@@ -1,4 +1,4 @@
-# OpenAM-PSS680 -- Hardware-Level Yamaha PortaSound PSS-680 Emulator (VST3 / AU / LV2 / CLAP / Standalone)
+# OpenAM-PSS680 -- Hardware-Level PSS-680 Emulator (VST3 / AU / LV2 / CLAP / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
@@ -25,7 +25,7 @@ include(CTest)
 enable_testing()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/OpenAMSuite.cmake)
 
-option(PSS680_TRADEMARK_FREE "Swap Yamaha/PortaSound silkscreen marks to OpenAM branding" OFF)
+option(PSS680_TRADEMARK_FREE "Use OpenAM silkscreen branding" ON)
 
 # Pure C++17 hardware emulator, SysEx codec, and standalone FM engine (zero JUCE dependency)
 add_library(pss680_core STATIC

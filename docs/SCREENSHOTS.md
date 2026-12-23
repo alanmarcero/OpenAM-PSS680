@@ -4,7 +4,7 @@ All screenshots are rendered deterministically offline via the headless `OpenAmP
 
 | Screenshot | Resolution | Command | Description |
 |---|---|---|---|
-| [preview.png](screenshots/preview.png) | `1440 x 720` | `OpenAmPss680Shot --demo --out docs/screenshots/preview.png` | Collapsed 1988 Yamaha PortaSound PSS-680 hardware faceplate hero (`00 Synth Brass`, `120 BPM`, Set B Hand Percussion pads, 3-tier red optical bloom, Pitch/Mod wheels, unified top utility bar). |
+| [preview.png](screenshots/preview.png) | `1440 x 720` | `OpenAmPss680Shot --demo --out docs/screenshots/preview.png` | Collapsed 1988 PSS-680 hardware faceplate hero (`00 Synth Brass`, `120 BPM`, Set B Hand Percussion pads, 3-tier red optical bloom, Pitch/Mod wheels, unified top utility bar). |
 | [editor_expanded.png](screenshots/editor_expanded.png) | `1440 x 1220` | `OpenAmPss680Shot --demo --expanded --out docs/screenshots/editor_expanded.png` | Expanded view with the collapsible Full FM Parameter Editor Deck showing Operator 1, Operator 2, ADSDR envelopes, FM Global & LFO, Hardware Effects & Mixer, and Live Silicon Telemetry. |
 | [synth_edit.png](screenshots/synth_edit.png) | `1440 x 1220` | `OpenAmPss680Shot --demo --synth-edit --out docs/screenshots/synth_edit.png` | Digital Synthesizer Bank 1 Edit state (`b1` / `607` on the recessed dual 7-segment display) with Full FM Parameter Editor Deck open. |
 

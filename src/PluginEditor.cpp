@@ -228,7 +228,7 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
     auto romInfo = proc_.buildHardwareRomInfo();
     romInfo.onBrowseRom = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Select yamaha_pss680.zip or ROM file",
+            "Select PSS-680 ROM archive (.zip) or .bin file",
             juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.zip;*.bin;*.rom");
         juce::Component::SafePointer<OpenAmPss680Editor> safe(this);
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,

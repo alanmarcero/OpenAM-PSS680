@@ -393,7 +393,7 @@ private:
         te->setReadOnly(true);
         te->setText(
             "OPENAM-PSS680 QUICK-START GUIDE\n\n"
-            "- Standalone FM Mode runs all 259 pre-bundled open-web Yamaha PSS-680 voices on cold boot via real YM3420BF silicon + Stereo Chorus with zero ROMs required.\n"
+            "- Standalone FM Mode runs all 259 pre-bundled open-web PSS-680 voices on cold boot via real YM3420BF silicon + Stereo Chorus with zero ROMs required.\n"
             "- Supply your own XE416D00 + XE405B00 ROMs via LOAD ROM or drag-and-drop for full 65C02 firmware, 100 Rhythm Styles, and YM3419B 32-wave PCM percussion.\n"
             "- Click EDITOR in the top utility bar to expand or collapse the full 33-byte YM3420 FM Parameter Editor Deck.\n"
             "- Right-click or Alt-click any parameter control for Lock Param, CC Assignment (with Wiggle MIDI Learn), and Value selection.\n"

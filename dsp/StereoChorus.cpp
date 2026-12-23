@@ -16,7 +16,7 @@ void StereoChorus::prepare(double sampleRate) {
 
     // 10 ms clickless crossfade coefficient
     mixCoeff_ = float(1.0 - std::exp(-1.0 / (0.008 * sampleRate_)));
-    // 0.85 Hz smooth triangle LFO (classic Yamaha PortaSound Stereo Symphonic rate)
+    // 0.85 Hz smooth triangle LFO (classic PSS-680 Stereo Symphonic rate)
     lfoInc_ = 0.85 / sampleRate_;
     // Analog BBD reconstruction ~9 kHz 1-pole LPF
     constexpr double kTwoPi = 6.283185307179586;
@@ -99,7 +99,7 @@ void StereoChorus::processSample(float monoIn, float& outL, float& outR) {
     if (std::abs(lpL_) < 1.0e-24f) lpL_ = 0.0f;
     if (std::abs(lpR_) < 1.0e-24f) lpR_ = 0.0f;
 
-    // Classic Yamaha Stereo Chorus mix (dry + ~45% opposing wet L/R, unity-compensated)
+    // Classic Stereo Chorus mix (dry + ~45% opposing wet L/R, unity-compensated)
     float dryGain = 1.0f - 0.18f * mix_;
     float wetGain = 0.52f * mix_;
     outL = monoIn * dryGain + lpL_ * wetGain;

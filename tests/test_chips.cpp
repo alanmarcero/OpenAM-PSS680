@@ -73,7 +73,7 @@ void setupPureSineVoice(Ym3420Opu& opu, int voice, uint8_t sinTbl = 0, bool egRe
 int main() {
     std::printf("=== OpenAM-PSS680: YM3420 OPU, YM3419 RYP7 & StereoChorus Verification ===\n");
 
-    // 1. YM3420 exact pitch test using Yamaha's own $5D7B F-Numbers!
+    // 1. YM3420 exact pitch test using $5D7B F-Numbers!
     {
         Ym3420Opu opu;
         setupPureSineVoice(opu, 0);
@@ -276,7 +276,7 @@ int main() {
         std::printf("  YM3420 FM TL=32 Bessel |J1/J0| = %.4f (expected ~0.426)\n", ratio);
         check(ratio > 0.35 && ratio < 0.52, "YM3420 FM modulation index matches 4*pi (|J1/J0| ~= 0.426 at TL=32)");
 
-        // Regressions: Yamaha OPM/OPN/OPU EG increment rates (1 frozen, 2=6, 3=8 @ 24576 ticks, 55=224 @ 64 ticks),
+        // Regressions: OPM/OPN/OPU EG increment rates (1 frozen, 2=6, 3=8 @ 24576 ticks, 55=224 @ 64 ticks),
         // RR=0 decays (rate 2, not infinite), and AR=63 D1L=0 D1R=63 D2R=0 does not overshoot past 0.
         auto runDecay = [](uint8_t r, uint32_t egTicks) {
             Ym3420Opu u;
@@ -287,7 +287,7 @@ int main() {
             return u.voice(0).op[1].egAtt;
         };
         check(runDecay(1, 24576) == 0 && runDecay(2, 24576) == 6 && runDecay(3, 24576) == 8 && runDecay(55, 64) == 224,
-              "YM3420 EG rates 1/2/3/55 match Yamaha OPM/OPN increment table");
+              "YM3420 EG rates 1/2/3/55 match OPM/OPN increment table");
         {
             Ym3420Opu u;
             setupPureSineVoice(u, 0);

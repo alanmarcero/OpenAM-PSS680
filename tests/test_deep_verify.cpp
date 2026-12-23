@@ -381,7 +381,7 @@ int main() {
               "Single Finger Auto-Accompaniment plays live FM Bass+Chords + YM3419 Drums");
     }
 
-    // 5. Real MIDI SysEx Full Bulk Dump (UART TX $0328 -> Valid Yamaha F0 43 76 00..03 F7!)
+    // 5. Real MIDI SysEx Full Bulk Dump (UART TX $0328 -> Valid F0 43 76 00..03 F7!)
     std::printf("\n[5] Real Hardware MIDI SysEx Bulk Dump (UART TX)\n");
     {
         Pss680Board b;

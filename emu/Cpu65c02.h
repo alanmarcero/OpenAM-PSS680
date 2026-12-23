@@ -4,7 +4,7 @@
 
 namespace pss680 {
 
-// Cycle-accurate WDC/Rockwell 65C02 CPU core (embedded inside Yamaha YM3420 OPU).
+// Cycle-accurate WDC/Rockwell 65C02 CPU core (embedded inside YM3420 OPU).
 // Supports all standard 6502 instructions, all CMOS 65C02 extensions (BRA, PHX/PLX,
 // PHY/PLY, STZ, TSB, TRB, INC/DEC A, BIT #imm/zp,X/abs,X, (zp), JMP (abs,X), WAI, STP),
 // and Rockwell bit manipulation instructions (RMB0-7, SMB0-7, BBR0-7, BBS0-7).

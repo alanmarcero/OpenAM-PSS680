@@ -6,7 +6,7 @@
 
 namespace pss680 {
 
-// Hardware-level Yamaha YM3419B ("RYP7") 32-Wave PCM Drum Synthesizer.
+// Hardware-level YM3419B ("RYP7") 32-Wave PCM Drum Synthesizer.
 // Interfaces with external 256 KB parallel Wave ROM (XE405B00_wave.bin).
 // Native playback rate: 23,800 Hz. $1002 bit 6 selects half-speed playback.
 class Ym3419Ryp7 {

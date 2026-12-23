@@ -1,11 +1,11 @@
-# Yamaha PortaSound PSS-680 MIDI SysEx Specification & Preset Inventory
+# PSS-680 MIDI SysEx Specification & Preset Inventory
 
 ## 1. Format `00H` — 2-Operator FM Voice Data (`72 bytes`)
 
-Verified directly from the 1988 Yamaha PortaSound PSS-680 Operating Manual (p. 41, *Exclusive Data Format*) and `XE416D00` ROM framing:
+Verified directly from the 1988 PSS-680 Operating Manual (p. 41, *Exclusive Data Format*) and `XE416D00` ROM framing:
 
 ```text
-Byte  0..3  : F0 43 76 00       (SysEx start, Yamaha ID 43H, PortaSound 76H, Format 00H)
+Byte  0..3  : F0 43 76 00       (SysEx start, Mfr ID 43H, Model Group 76H, Format 00H)
 Byte  4..69 : 66 data nibbles   (each strictly 0x00..0x0F, MSB-first pair per logical byte B[0..32])
 Byte  70    : checksum          (((~sum(bytes[4..69])) + 1) & 0x7F)
 Byte  71    : F7                (End of Exclusive)
@@ -44,7 +44,7 @@ Byte  71    : F7                (End of Exclusive)
 
 ### Full Bulk Dump Framing (`~13,161 - 13,190 bytes`, 12 SysEx Frames)
 
-A PSS-680 Memory Bulk Dump transmits 12 consecutive Yamaha `F0 43 76 <fmt> ... F7` frames:
+A PSS-680 Memory Bulk Dump transmits 12 consecutive `F0 43 76 <fmt> ... F7` frames:
 - 5 x Format `00H` Digital Synthesizer Voice Banks (`5 x 72 B`)
 - 1 x Format `01H` Song Memory Melody Bank (`~10,058 B`)
 - 5 x Format `02H` Song Memory Chord Banks (`5 x 410 B`)
@@ -77,8 +77,8 @@ All 259 bundled voices pass strict Format `00H` validation (length `72`, header 
      - `Square Bass.syx` (`byte[14] = 0x4F`)
      - `Ta Da Brass.syx` (`byte[14] = 0x4F`)
    - Bundled file: `presets/alfonse_music_34.syx` (`2,448 B`, SHA-256 `b39d4a6688ba716638954a3796e0401d0492c9a65b4a4c4ea5b89c34dbf93360`).
-4. **Gouldin84 PortaSound Studio Voices (25 MIT patches):**
-   - Source: `https://raw.githubusercontent.com/Gouldin84/Yamaha-PortaSound-Studio/main/src/PortaSoundStudio/Core/SoundDesignSeeder.cs`
+4. **Gouldin84 PSS-x80 Studio Voices (25 MIT patches):**
+   - Source: Gouldin84 `SoundDesignSeeder.cs` (MIT License)
    - Upstream SHA-256: `aaa0a5070f7b17bad17c9e9b5e2e9551961f1d5cc4ef332ec761f568e644167b`
    - Cleanly encoded via our verified Format `00H` encoder (`SIN_TBL << 6`, `DT1` sign `0x80`, `B[15] |= 0x40`, `B[16] |= 0x08`, `B[17..19] = 0x9F 0x0B 0x2E`), avoiding all 4 bugs in upstream `PSS680Voice.cs`.
    - Bundled file: `presets/gouldin84_25.syx` (`1,800 B`, SHA-256 `aded4c67b316bee26b13b859a97a7e356f5cfef1000d09f75d15a95aa8e1c8ce`).

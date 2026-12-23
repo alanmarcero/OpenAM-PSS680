@@ -204,7 +204,7 @@ void Pss680EditorDeck::drawCardFrame(juce::Graphics& g, juce::Rectangle<float> r
     g.setColour(juce::Colour(0xFF2B313D));
     g.drawRoundedRectangle(r, 6.0f, 1.0f);
 
-    // Subtle header band with 1988 PortaSound amber/blue accent rule
+    // Subtle header band with 1988 PSS-680 amber/blue accent rule
     g.setColour(juce::Colour(0xFF1D2129));
     g.fillRoundedRectangle(r.withHeight(32.0f), 6.0f);
     g.setColour(accent.withAlpha(0.75f));

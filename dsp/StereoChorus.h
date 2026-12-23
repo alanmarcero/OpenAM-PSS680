@@ -3,7 +3,7 @@
 
 namespace pss680 {
 
-// Analog Stereo Chorus circuit on the Yamaha PSS-680 analog board,
+// Analog Stereo Chorus circuit on the PSS-680 analog board,
 // switched directly by YM3420 Port D bit 0 ($031B & 0x01).
 // Uses dual opposing-phase triangle-modulated BBD-style delay lines (~6.5 ms +/- 2.1 ms @ 0.85 Hz)
 // with gentle analog LPF (~9 kHz) and clickless 10 ms enable/disable crossfade.

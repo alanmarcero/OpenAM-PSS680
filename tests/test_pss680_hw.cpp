@@ -72,7 +72,7 @@ int main() {
     }
     board.prepare(48000.0);
 
-    // 1. Cold boot real Yamaha XE416D00 65C02 firmware
+    // 1. Cold boot real XE416D00 65C02 firmware
     float bootPeakL = 0, bootPeakR = 0;
     pumpMs(board, 350, &bootPeakL, &bootPeakR);
     auto st = board.getPanelState();

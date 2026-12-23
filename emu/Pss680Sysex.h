@@ -6,7 +6,7 @@
 
 namespace pss680 {
 
-// Full 33-byte logical payload of a Yamaha PSS-680 Format 00H voice dump:
+// Full 33-byte logical payload of a PSS-680 Format 00H voice dump:
 // bytes[0] = bank slot (0..4), bytes[1..32] = YM3420 32-byte voice structure.
 // Keeping all 33 bytes preserves undocumented hardware bits on round-trip.
 struct VoicePatch {
@@ -70,7 +70,7 @@ namespace sysex {
 
 inline constexpr size_t kVoiceSysexSize = 72;
 
-// Yamaha 7-bit two's-complement checksum over 66 MSB-first data nibbles.
+// 7-bit two's-complement checksum over 66 MSB-first data nibbles.
 uint8_t computeChecksum(const uint8_t* data, size_t count) noexcept;
 
 // Encode a 33-byte VoicePatch into a strict 72-byte Format 00H packet.
@@ -82,7 +82,7 @@ bool decode72(const uint8_t* data, size_t len, VoicePatch& outPatch, bool accept
 // Parse concatenated .syx files or 12-frame PSS-680 Bulk Dumps (00H/01H/02H/03H).
 SysexParseResult parseRawSysexStream(const uint8_t* data, size_t len);
 
-// Detect and extract Yamaha PSS-680 SysEx frames from Standard MIDI Files (.mid).
+// Detect and extract PSS-680 SysEx frames from Standard MIDI Files (.mid).
 bool isStandardMidiFile(const uint8_t* data, size_t len) noexcept;
 SysexParseResult parseStandardMidiFile(const uint8_t* data, size_t len);
 

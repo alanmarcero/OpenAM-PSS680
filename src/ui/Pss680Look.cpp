@@ -779,7 +779,7 @@ void drawTopUtilityPill(juce::Graphics& g, juce::Rectangle<float> r, const juce:
 }
 
 void drawDrumPictogram(juce::Graphics& g, juce::Rectangle<float> r, int set0to3, int pad0to7, juce::Colour col) {
-    // Minimalist 1988 Yamaha PortaSound geometric percussion glyphs scaled cleanly inside each blue pad.
+    // Minimalist 1988 PSS-680 geometric percussion glyphs scaled cleanly inside each blue pad.
     const float cx = r.getCentreX();
     const float cy = r.getCentreY();
     const float rad = std::min(r.getWidth(), r.getHeight()) * 0.42f;
