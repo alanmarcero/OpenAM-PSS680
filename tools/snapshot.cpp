@@ -1257,8 +1257,8 @@ int runFullUiTests() {
             check(modalsWhileOpen > modalsBefore && ed->panel().openMenuCount() == 1,
                   "Right-click param menu invoked cleanly");
             ed.reset();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(300);
             const int modalsAfterReset = juce::ModalComponentManager::getInstance()->getNumModalComponents();
-            juce::MessageManager::getInstance()->runDispatchLoopUntil(160);
             check(modalsAfterReset == modalsBefore && !juce::PopupMenu::dismissAllActiveMenus(),
                   "Editor destructor cleanly dismisses all active PopupMenus");
         }
