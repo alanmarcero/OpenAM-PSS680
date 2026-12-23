@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.2 - 2026-12-23
+
+### Fixed & Changed
+- Extended `YM3420` carrier precision to 21-bit and smoothed percussion release floor for fade-outs without abrupt cutoff.
+- Removed manufacturer brand names from faceplate, presets, UI, and docs.
+
 ## 2.0.0 - 2026-12-16
 
 ### Hardware Faceplate Redesign, Wheels, Bloom FX & Collapsible Full FM Editor
