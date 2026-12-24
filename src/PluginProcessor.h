@@ -37,8 +37,7 @@ struct DropClassification {
 DropClassification classifyDroppedFiles(const juce::StringArray& files);
 
 class OpenAmPss680Processor : public juce::AudioProcessor,
-                              private juce::AudioProcessorValueTreeState::Listener,
-                              private juce::Timer {
+                              private juce::AudioProcessorValueTreeState::Listener {
 public:
     struct PresetEntry {
         std::string name;
@@ -283,7 +282,6 @@ private:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     void parameterChanged(const juce::String& parameterID, float newValue) override;
-    void timerCallback() override;
     void loadBundledPresetBanks();
     void syncApvtsFromVoicePatch(const pss680::VoicePatch& patch, bool respectLocks);
     void publishVoiceEffects();
