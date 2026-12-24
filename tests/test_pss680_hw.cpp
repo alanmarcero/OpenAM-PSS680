@@ -330,6 +330,38 @@ int main() {
         check(b3.readCustomVoice(0) == sineVoice, "8 KB battery-backed TC5565 NVRAM preserves Custom Bank 1 across reboot");
     }
 
+    // 11. FM Synth Level and PCM Drum Level scale the firmware output
+    {
+        Pss680Board b4;
+        b4.loadRomsFromDir("roms");
+        b4.prepare(48000.0);
+        b4.bootUntilReady();
+        b4.selectVoiceNumber(99);
+        pumpMs(b4, 80);
+        uint8_t sineOn[3] = { 0x90, 69, 100 };
+        b4.sendMidiMessage(sineOn, 3);
+        pumpMs(b4, 150);
+        auto peakAt = [&b4](float fm, float drum, bool hitPad) {
+            b4.setMixLevels(fm, drum);
+            pumpMs(b4, 20);
+            if (hitPad)
+                b4.pressDrumPad(0);
+            float pL = 0, pR = 0;
+            pumpMs(b4, 90, &pL, &pR);
+            return std::max(pL, pR);
+        };
+        const float fmFull = peakAt(1.0f, 1.0f, false);
+        const float fmOff = peakAt(0.0f, 1.0f, false);
+        const float fmHigh = peakAt(1.5f, 1.0f, false);
+        const float drumFull = peakAt(0.0f, 1.0f, true);
+        const float drumOff = peakAt(0.0f, 0.0f, true);
+        std::printf("  Level peaks: FM 100%%=%.4f 0%%=%.6f 150%%=%.4f, drums 100%%=%.4f 0%%=%.6f\n",
+                    fmFull, fmOff, fmHigh, drumFull, drumOff);
+        check(fmFull > 0.05f && fmOff < 1e-4f && std::abs(fmHigh / fmFull - 1.5f) < 0.1f,
+              "FM Synth Level scales the firmware FM output (0% silent, 150% x1.5)");
+        check(drumFull > 0.05f && drumOff < 1e-4f, "PCM Drum Level 0% silences the firmware drum pads");
+    }
+
     std::printf("=== PSS-680 Hardware Test Result: %s (%d failures) ===\n",
                 gFailures == 0 ? "PASS" : "FAIL", gFailures);
     return gFailures == 0 ? 0 : 1;

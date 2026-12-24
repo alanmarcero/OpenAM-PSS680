@@ -4,12 +4,38 @@
 #include "emu/Cpu65c02.h"
 #include "emu/Ym3419Ryp7.h"
 #include "emu/Ym3420Opu.h"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace pss680 {
+
+struct LinearGainRamp {
+    float cur = -1.0f, target = 0.0f, step = 0.0f;
+    int len = 240, left = 0;
+    void prepare(double sr, float sec = 0.005f) noexcept {
+        len = std::max(1, static_cast<int>(std::lround(std::max(1.0, sr) * double(sec))));
+        cur = -1.0f;
+        left = 0;
+    }
+    void snap() noexcept { cur = -1.0f; left = 0; }
+    float next(float to) noexcept {
+        if (cur < 0.0f) {
+            cur = target = to;
+            left = 0;
+        } else if (std::fabs(to - target) > 0.0f) {
+            target = to;
+            step = (target - cur) / static_cast<float>(len);
+            left = len;
+        }
+        if (left > 0)
+            cur = (--left > 0) ? (cur + step) : target;
+        return cur;
+    }
+};
 
 // Hardware-level PSS-680 Mainboard Emulator.
 // Executes XE416D00 65C02 firmware + XE405B00 PCM wave ROM across YM3420BF, YM3419B,
@@ -74,6 +100,7 @@ public:
 
     void setTurboMidi(bool turbo) { turboMidi_ = turbo; }
     bool turboMidi() const { return turboMidi_; }
+    void setMixLevels(float fm, float drum) { fmLevel_ = fm; drumLevel_ = drum; }
     void sendMidiByte(uint8_t byte);
     void sendMidiMessage(const uint8_t* data, size_t len);
     bool popMidiOutByte(uint8_t& outByte);
@@ -218,6 +245,10 @@ private:
     MonoBiquad recon2_{};
     float  meterPeakL_     = 0.0f;
     float  meterPeakR_     = 0.0f;
+    float  fmLevel_        = 1.0f;
+    float  drumLevel_      = 1.0f;
+    LinearGainRamp fmLevelRamp_{};
+    LinearGainRamp drumLevelRamp_{};
 };
 
 } // namespace pss680
