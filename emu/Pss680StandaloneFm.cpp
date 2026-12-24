@@ -82,6 +82,18 @@ uint8_t applyLksAndVelocity(uint8_t baseTl, uint8_t lksByte, int midiNote, int v
     return uint8_t(std::clamp(tl, 0, 127));
 }
 
+// Below -9, the firmware shows a "-1" glyph in the tens digit. The display text marks it '?'.
+constexpr uint8_t kMinusOneGlyph = 0x46;
+
+void formatSigned(char (&buf)[8], char symbol, int value) {
+    if (value <= -10)
+        std::snprintf(buf, sizeof(buf), "%c?%d", symbol, -value % 10);
+    else if (value < 0)
+        std::snprintf(buf, sizeof(buf), "%c-%d", symbol, -value);
+    else
+        std::snprintf(buf, sizeof(buf), "%c%2d", symbol, value);
+}
+
 void encodeRightThreeDigits(const char* txt, std::array<uint8_t, 12>& dispRegs) {
     char c0 = ' ', c1 = ' ', c2 = ' ';
     const size_t len = std::strlen(txt);
@@ -89,7 +101,7 @@ void encodeRightThreeDigits(const char* txt, std::array<uint8_t, 12>& dispRegs) 
     if (len >= 2) c1 = txt[len - 2];
     if (len >= 3) c0 = txt[len - 3];
     dispRegs[6] = uint8_t((dispRegs[6] & 0x80u) | Pss680Board::encode7Seg(c0));
-    dispRegs[5] = uint8_t((dispRegs[5] & 0x80u) | Pss680Board::encode7Seg(c1));
+    dispRegs[5] = uint8_t((dispRegs[5] & 0x80u) | (c1 == '?' ? kMinusOneGlyph : Pss680Board::encode7Seg(c1)));
     dispRegs[4] = uint8_t((dispRegs[4] & 0x80u) | Pss680Board::encode7Seg(c2));
 }
 
@@ -844,8 +856,8 @@ void Pss680StandaloneFmEngine::updateDisplayStrings(Pss680Board::PanelState& st)
         case 6: std::snprintf(rbuf, sizeof(rbuf), "6%02d", readPatchParam(patch_, ParamId::Feedback)); break;
         case 7: std::snprintf(rbuf, sizeof(rbuf), "7%02d", readPatchParam(patch_, ParamId::Op1Tl)); break;
         case 8: std::snprintf(rbuf, sizeof(rbuf), "8%02d", readPatchParam(patch_, ParamId::Op2Tl)); break;
-        case 10: std::snprintf(rbuf, sizeof(rbuf), "9%02d", std::abs(transpose_)); break;
-        case 11: std::snprintf(rbuf, sizeof(rbuf), "a%02d", std::abs(tuning_)); break;
+        case 10: formatSigned(rbuf, '9', transpose_); break;
+        case 11: formatSigned(rbuf, 'a', tuning_); break;
         case 12: std::snprintf(rbuf, sizeof(rbuf), "b %d", melodyVol_); break;
         case 13: std::snprintf(rbuf, sizeof(rbuf), "c00"); break;
         case 14: std::snprintf(rbuf, sizeof(rbuf), "d--"); break;
