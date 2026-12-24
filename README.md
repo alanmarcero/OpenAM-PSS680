@@ -33,7 +33,7 @@ No proprietary ROM binaries are included in this repository. To run the original
 | `XE405B00_wave.bin` (also `pss680_wave.bin`) | YM3419B PCM Drum Wave ROM (`XE405B00`) | 262,144 bytes (256 KB) |
 | `pss680.zip` (alternative) | ZIP archive containing both binaries above | Both ROMs |
 
-Click **LOAD ROM** in the top bar or drop your ROM folder, `.bin`/`.rom`, or `.zip` directly onto the window. Startup also searches `<cwd>/roms/`, `<plugin>/roms/`, `<Documents>/OpenAM-PSS680/roms/`, and `<Downloads>/`.
+Click **LOAD ROM** in the top bar or drop your ROM folder, `.bin`/`.rom`, or `.zip` directly onto the window. Startup also searches `<cwd>/roms/`, `<plugin>/roms/`, `<Documents>/OpenAM-PSS680/roms/`, and `.zip` files in `<Downloads>/` whose names contain `pss680`.
 
 ## Emulated Hardware Architecture
 

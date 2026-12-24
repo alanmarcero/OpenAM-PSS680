@@ -661,9 +661,13 @@ void OpenAmPss680Processor::autoDiscoverRoms() {
             return;
     }
 
-    const auto dlZip = homeDir.getChildFile("Downloads").getChildFile("yamaha_pss680.zip");
-    if (!skipAutoRom && dlZip.existsAsFile() && tryLoadRomsFromZip(dlZip))
-        return;
+    juce::Array<juce::File> dlZips;
+    if (!skipAutoRom)
+        homeDir.getChildFile("Downloads").findChildFiles(dlZips, juce::File::findFiles, false, "*pss680*.zip");
+    for (const auto& zip : dlZips) {
+        if (tryLoadRomsFromZip(zip))
+            return;
+    }
 
     std::lock_guard<std::mutex> lock(boardMutex_);
     setStatusTextLocked("Standalone FM Mode (259 Open-Web Presets) - Load XE416D00+XE405B00 ROMs for full hardware");
