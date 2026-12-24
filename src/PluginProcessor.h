@@ -282,6 +282,7 @@ private:
     void parameterChanged(const juce::String& parameterID, float newValue) override;
     void loadBundledPresetBanks();
     void syncApvtsFromVoicePatch(const pss680::VoicePatch& patch, bool respectLocks);
+    void publishVoiceEffects();
     pss680::VoicePatch applyLockedParamsToPatch(pss680::VoicePatch patch) const;
     void syncStandaloneParamsFromApvtsLocked();
     bool tryLoadRomsFromZip(const juce::File& zipFile);
