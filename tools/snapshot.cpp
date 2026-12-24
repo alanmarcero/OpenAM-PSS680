@@ -808,6 +808,31 @@ int runFullUiTests() {
             ed->panel().mouseExit(makeMouseEvent(ed->panel(), { -5.0f, -5.0f }));
             check(r1 == r0 && ed->panel().editorDeck().hoveredSlotIndex() == -1,
                   "Hover repaint gating skips redundant repaints & mouseExit clears hover");
+
+            // A knob drag updates the hover readout.
+            auto& deck = ed->panel().editorDeck();
+            const auto slotId = deck.controlSlots()[0].paramId;
+            const auto& slotSpec = pss680::paramSpec(slotId);
+            const float slotValue = proc.uiGetParamValue(slotId);
+            proc.uiSetParamValue(slotId, std::round((slotSpec.minVal + slotSpec.maxVal) / 2.0f));
+            juce::String hoverValue;
+            const auto panelHover = deck.onHoverChanged;
+            deck.onHoverChanged = [&](const juce::String& name, const juce::String& value, int cc, bool locked) {
+                hoverValue = value;
+                panelHover(name, value, cc, locked);
+            };
+            ed->panel().mouseMove(makeMouseEvent(ed->panel(), knobPt));
+            const auto hoverBefore = hoverValue;
+            ed->panel().mouseDown(makeMouseEvent(ed->panel(), knobPt));
+            ed->panel().mouseDrag(makeMouseEvent(ed->panel(), knobPt.translated(0.0f, -40.0f)));
+            ed->panel().mouseUp(makeMouseEvent(ed->panel(), knobPt.translated(0.0f, -40.0f)));
+            const juce::String shownValue(pss680::formatParamValue(slotId, proc.uiGetParamValue(slotId)));
+            deck.onHoverChanged = panelHover;
+            ed->panel().mouseExit(makeMouseEvent(ed->panel(), { -5.0f, -5.0f }));
+            proc.uiSetParamValue(slotId, slotValue);
+            std::printf("    hover readout %s -> %s after a drag to %s\n", hoverBefore.toRawUTF8(), hoverValue.toRawUTF8(),
+                        shownValue.toRawUTF8());
+            check(hoverValue == shownValue && hoverValue != hoverBefore, "The hover readout shows the knob value after a drag");
         }
 
         // 10. ProcessBlock-pumped Pitch Bend Wheel, Mod Wheel, 61-Key, Pads & QWERTY verification

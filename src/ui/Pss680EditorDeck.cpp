@@ -186,7 +186,7 @@ void Pss680EditorDeck::setNormalizedValue(pss680::ParamId id, float norm01) {
     float plain = sp.minVal + n * (sp.maxVal - sp.minVal);
     if (!sp.isFloat)
         plain = std::round(plain);
-    proc_.uiSetParamValue(id, plain);
+    setParamAndRefreshHover(id, plain);
 }
 
 int Pss680EditorDeck::hitTestSlot(juce::Point<float> logicalPt) const {
@@ -469,7 +469,7 @@ bool Pss680EditorDeck::handleMouseDown(juce::Point<float> logicalPt, const juce:
         const auto& sp = pss680::paramSpec(s.paramId);
         const float next = (proc_.uiGetParamValue(s.paramId) >= 0.5f) ? 0.0f : 1.0f;
         proc_.uiBeginParamGesture(sp.apvtsId);
-        proc_.uiSetParamValue(s.paramId, next);
+        setParamAndRefreshHover(s.paramId, next);
         proc_.uiEndParamGesture(sp.apvtsId);
         return true;
     }
@@ -477,7 +477,7 @@ bool Pss680EditorDeck::handleMouseDown(juce::Point<float> logicalPt, const juce:
     if (s.kind == ControlKind::SelectorOption) {
         const auto& sp = pss680::paramSpec(s.paramId);
         proc_.uiBeginParamGesture(sp.apvtsId);
-        proc_.uiSetParamValue(s.paramId, float(s.optionValue));
+        setParamAndRefreshHover(s.paramId, float(s.optionValue));
         proc_.uiEndParamGesture(sp.apvtsId);
         return true;
     }
@@ -528,15 +528,35 @@ bool Pss680EditorDeck::handleMouseDoubleClick(juce::Point<float> logicalPt, cons
     const auto& s = slots_[static_cast<size_t>(idx)];
     const auto& sp = pss680::paramSpec(s.paramId);
     if (draggingSlot_ == idx) {
-        proc_.uiSetParamValue(s.paramId, sp.defaultVal);
+        setParamAndRefreshHover(s.paramId, sp.defaultVal);
         endActiveGesture();
         return true;
     }
     endActiveGesture();
     proc_.uiBeginParamGesture(sp.apvtsId);
-    proc_.uiSetParamValue(s.paramId, sp.defaultVal);
+    setParamAndRefreshHover(s.paramId, sp.defaultVal);
     proc_.uiEndParamGesture(sp.apvtsId);
     return true;
+}
+
+void Pss680EditorDeck::setParamAndRefreshHover(pss680::ParamId id, float plain) {
+    proc_.uiSetParamValue(id, plain);
+    publishHover();
+}
+
+void Pss680EditorDeck::publishHover() {
+    if (!onHoverChanged)
+        return;
+    if (hoveredSlot_ < 0) {
+        onHoverChanged({}, {}, -1, false);
+        return;
+    }
+    const auto& s = slots_[static_cast<size_t>(hoveredSlot_)];
+    const auto& sp = pss680::paramSpec(s.paramId);
+    const float val = proc_.uiGetParamValue(s.paramId);
+    onHoverChanged(sp.name, pss680::formatParamValue(s.paramId, val),
+                   proc_.midiCc().assignment(sp.apvtsId),
+                   proc_.midiCc().isLocked(sp.apvtsId));
 }
 
 bool Pss680EditorDeck::handleMouseMove(juce::Point<float> logicalPt) {
@@ -544,18 +564,7 @@ bool Pss680EditorDeck::handleMouseMove(juce::Point<float> logicalPt) {
     if (idx == hoveredSlot_)
         return false;
     hoveredSlot_ = idx;
-    if (onHoverChanged) {
-        if (idx < 0) {
-            onHoverChanged({}, {}, -1, false);
-            return true;
-        }
-        const auto& s = slots_[static_cast<size_t>(idx)];
-        const auto& sp = pss680::paramSpec(s.paramId);
-        const float val = proc_.uiGetParamValue(s.paramId);
-        onHoverChanged(sp.name, pss680::formatParamValue(s.paramId, val),
-                       proc_.midiCc().assignment(sp.apvtsId),
-                       proc_.midiCc().isLocked(sp.apvtsId));
-    }
+    publishHover();
     return true;
 }
 
@@ -576,7 +585,7 @@ bool Pss680EditorDeck::handleMouseWheel(juce::Point<float> logicalPt, const juce
         ? (e.mods.isShiftDown() ? 0.01f : 0.05f) * dir
         : (e.mods.isShiftDown() ? 1.0f : std::max(1.0f, std::round((sp.maxVal - sp.minVal) / 25.0f))) * dir;
     proc_.uiBeginParamGesture(sp.apvtsId);
-    proc_.uiSetParamValue(s.paramId, std::clamp(cur + delta, sp.minVal, sp.maxVal));
+    setParamAndRefreshHover(s.paramId, std::clamp(cur + delta, sp.minVal, sp.maxVal));
     proc_.uiEndParamGesture(sp.apvtsId);
     return true;
 }
