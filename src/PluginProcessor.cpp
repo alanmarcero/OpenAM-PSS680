@@ -362,7 +362,6 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
     if (syncingParams_.load(std::memory_order_acquire))
         return;
     const bool first = !effectiveValsInit_;
-    bool romVoiceDirty = false;
     const bool hw = board_.isLoaded();
     pss680::Pss680Board::PanelState hwPanel{};
     bool haveHwPanel = false;
@@ -389,7 +388,7 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
                 standaloneFm_.setParam(sp.id, eff);
                 pendingPatch_ = standaloneFm_.activePatch();
                 if (hw)
-                    romVoiceDirty = true;
+                    romVoiceSendPending_ = true;
             }
             continue;
         }
@@ -415,16 +414,7 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
         }
     }
     effectiveValsInit_ = true;
-
-    if (romVoiceDirty && hw) {
-        const int bank = std::clamp(activeEditBank_.load(std::memory_order_relaxed), 0, 4);
-        const auto syx = pss680::Pss680Board::buildVoiceSysEx(bank, standaloneFm_.activePatch().voice32());
-        board_.sendMidiMessage(syx.data(), syx.size());
-        if (!haveHwPanel)
-            hwPanel = board_.getPanelState();
-        if (hwPanel.currentVoice < 250 || hwPanel.currentVoice > 254)
-            board_.selectCustomVoiceBank(bank + 1);
-    }
+    sendPendingRomVoiceLocked();
 }
 
 void OpenAmPss680Processor::parameterChanged(const juce::String& parameterID, float newValue) {
@@ -770,7 +760,6 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
     while (sysexTxFifo_.pop(sxByte))
         board_.sendMidiByte(sxByte);
 
-    bool romVoiceDirty = false;
     UiCmd c;
     while (uiCmdFifo_.pop(c)) {
         switch (c.type) {
@@ -975,7 +964,7 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 if (board_.isLoaded()) {
                     if (pss680::paramSpec(pid).inVoicePatch) {
                         pendingPatch_ = standaloneFm_.activePatch();
-                        romVoiceDirty = true;
+                        romVoiceSendPending_ = true;
                     } else {
                         const int fxIdx = fxIndexForParam(pid);
                         if (fxIdx >= 0) {
@@ -992,15 +981,22 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
             }
         }
     }
+    sendPendingRomVoiceLocked();
+}
 
-    if (romVoiceDirty && board_.isLoaded()) {
-        const int bank = std::clamp(activeEditBank_.load(std::memory_order_relaxed), 0, 4);
-        const auto syx = pss680::Pss680Board::buildVoiceSysEx(bank, standaloneFm_.activePatch().voice32());
-        board_.sendMidiMessage(syx.data(), syx.size());
-        const auto st = board_.getPanelState();
-        if (st.currentVoice < 250 || st.currentVoice > 254)
-            board_.selectCustomVoiceBank(bank + 1);
-    }
+// The firmware cuts the sounding notes at each voice dump and bank press, and reads MIDI slower than
+// automation can send dumps. Send only the latest edit, and only when the firmware has read the previous one.
+// A new voice selection cancels a waiting edit.
+void OpenAmPss680Processor::sendPendingRomVoiceLocked() {
+    if (!romVoiceSendPending_ || !board_.isLoaded() || !board_.isInputIdle())
+        return;
+    romVoiceSendPending_ = false;
+    const int bank = std::clamp(activeEditBank_.load(std::memory_order_relaxed), 0, 4);
+    const auto syx = pss680::Pss680Board::buildVoiceSysEx(bank, standaloneFm_.activePatch().voice32());
+    board_.sendMidiMessage(syx.data(), syx.size());
+    const auto st = board_.getPanelState();
+    if (st.currentVoice < 250 || st.currentVoice > 254)
+        board_.selectCustomVoiceBank(bank + 1);
 }
 
 void OpenAmPss680Processor::emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing) {
@@ -1241,6 +1237,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 setPatchDisplayNameLocked(presetBanks_[0].presets[size_t(pc)].name.c_str());
                 pendingApvtsSync_.store(true, std::memory_order_release);
             }
+            romVoiceSendPending_ = false;
             if (useHardwareRoms)
                 board_.sendMidiMessage(raw, size_t(rawSize));
             return;
@@ -1314,10 +1311,13 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             const bool voiceChanged = (hwSt.currentVoice != lastRomVoice_);
             lastRomVoice_ = hwSt.currentVoice;
             lastRomVoiceBytes_ = hwSt.activeVoiceBytes;
-            pss680::VoicePatch hwVp = standaloneFm_.activePatch();
-            hwVp.setVoice32(hwSt.activeVoiceBytes);
-            standaloneFm_.setVoicePatch(hwVp, false);
-            pendingPatch_ = hwVp;
+            // A waiting edit is newer than the firmware voice.
+            if (!romVoiceSendPending_) {
+                pss680::VoicePatch hwVp = standaloneFm_.activePatch();
+                hwVp.setVoice32(hwSt.activeVoiceBytes);
+                standaloneFm_.setVoicePatch(hwVp, false);
+                pendingPatch_ = hwVp;
+            }
             if (voiceChanged) {
                 if (hwSt.currentVoice < 100 && !presetBanks_.empty()
                     && size_t(hwSt.currentVoice) < presetBanks_[0].presets.size()) {
@@ -1475,6 +1475,7 @@ void OpenAmPss680Processor::uiSelectBankAndPatch(int bankIdx, int patchIdx) {
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         pendingPatch_ = effectivePatch;
+        romVoiceSendPending_ = false;
         standaloneFm_.setVoicePatch(effectivePatch, bi == 0);
         if (bi == 0)
             standaloneFm_.setCurrentVoiceIndex(pi, false, 0);
