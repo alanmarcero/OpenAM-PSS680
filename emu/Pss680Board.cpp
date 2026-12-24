@@ -656,8 +656,8 @@ void Pss680Board::pressStoreToBank(int bank1to5) {
 
 void Pss680Board::pressDemoButton() { pulsePanelSwitch(1, 5); }
 void Pss680Board::pressStartStop() { pulseKeyMatrixBit(6, 6); }
-void Pss680Board::pressSynchroStart() { pulseKeyMatrixBit(6, 7); }
-void Pss680Board::pressIntroFill() { pulseKeyMatrixBit(7, 6); }
+void Pss680Board::pressSynchroStart() { pulseKeyMatrixBit(7, 6); }
+void Pss680Board::pressSynchroBreak() { pulseKeyMatrixBit(6, 7); }
 
 void Pss680Board::pressFillIn(int fill1to3) {
     if (fill1to3 < 1 || fill1to3 > 3)

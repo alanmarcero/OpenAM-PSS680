@@ -368,7 +368,7 @@ void Pss680Panel::rebuildLayout() {
         addBtn(percSetRects_[size_t(s)], "perc_set_" + std::to_string(s),
                [this, s] { proc_.uiSelectDrumSet(s); }, true, pss680::ParamId::DrumSet);
     }
-    addBtn({ 1272.0f, 626.0f, 58.0f, 24.0f }, "synchro_brk", [this] { proc_.uiPressIntroFill(); });
+    addBtn({ 1272.0f, 626.0f, 58.0f, 24.0f }, "synchro_brk", [this] { proc_.uiPressSynchroBreak(); });
 }
 
 void Pss680Panel::ensureStaticBackground(float physicalScale) {
@@ -1166,7 +1166,7 @@ void Pss680Panel::paintLowerPadApron(juce::Graphics& g, const OpenAmPss680Proces
     };
     for (int i = 0; i < 5; ++i) {
         const auto pr = rhythmPadRects_[size_t(i)];
-        const bool isAct = (i == 0 && s.panel.rhythmPlaying) || (i == 1 && s.panel.synchroLed);
+        const bool isAct = (i == 0 && s.panel.rhythmPlaying);
         const juce::Colour dotCol = (i < 2) ? pal::kCapCoral : pal::kSilkWhite;
         drawPowderBluePad(g, pr, pressedZoneId_ == kRhyIds[i], hoveredZoneId_ == kRhyIds[i],
                           isAct ? 0.55f : 0.0f, true, dotCol);

@@ -868,8 +868,8 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
             case UiCmd::Type::SynchroStart:
                 if (board_.isLoaded()) board_.pressSynchroStart();
                 break;
-            case UiCmd::Type::IntroFill:
-                if (board_.isLoaded()) board_.pressIntroFill();
+            case UiCmd::Type::SynchroBreak:
+                if (board_.isLoaded()) board_.pressSynchroBreak();
                 break;
             case UiCmd::Type::FillIn:
                 if (board_.isLoaded()) board_.pressFillIn(c.i1);
@@ -1898,7 +1898,7 @@ void OpenAmPss680Processor::uiSelectDrumSet(int set0to3) {
 
 void OpenAmPss680Processor::uiPressStartStop() { UiCmd c; c.type = UiCmd::Type::StartStop; enqueueCmd(c); }
 void OpenAmPss680Processor::uiPressSynchroStart() { UiCmd c; c.type = UiCmd::Type::SynchroStart; enqueueCmd(c); }
-void OpenAmPss680Processor::uiPressIntroFill() { UiCmd c; c.type = UiCmd::Type::IntroFill; enqueueCmd(c); }
+void OpenAmPss680Processor::uiPressSynchroBreak() { UiCmd c; c.type = UiCmd::Type::SynchroBreak; enqueueCmd(c); }
 void OpenAmPss680Processor::uiPressFillIn(int fill1to3) { UiCmd c; c.type = UiCmd::Type::FillIn; c.i1 = fill1to3; enqueueCmd(c); }
 void OpenAmPss680Processor::uiPressDemo() { UiCmd c; c.type = UiCmd::Type::Demo; enqueueCmd(c); }
 void OpenAmPss680Processor::uiPressAccompMode(int mode0to2) {

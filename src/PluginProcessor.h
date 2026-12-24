@@ -128,7 +128,7 @@ public:
     void uiSelectDrumSet(int set0to3);
     void uiPressStartStop();
     void uiPressSynchroStart();
-    void uiPressIntroFill();
+    void uiPressSynchroBreak();
     void uiPressFillIn(int fill1to3);
     void uiPressDemo();
     void uiPressAccompMode(int mode0to2);
@@ -223,7 +223,7 @@ private:
         enum class Type : uint8_t {
             SelectVoice, SelectStyle, SelectCustomBank, StoreToBank,
             VoiceMode, StyleMode, KeypadDigit, Effect, DrumPad, DrumSet,
-            StartStop, SynchroStart, IntroFill, FillIn, Demo,
+            StartStop, SynchroStart, SynchroBreak, FillIn, Demo,
             AccompMode, OrchMute, SynthBtn, FuncBtn, ValueStep,
             PitchBend, ModWheel, KeyState, ClearAllKeys, Reboot, BulkDump,
             ApplyVoicePatch, ApplyParam
