@@ -415,6 +415,51 @@ int runFullUiTests() {
             if (plain >= 0)
                 check(plain == 0 && edited == 0,
                       "With the editor open, a restored ROM-mode state keeps its parameters and voice selection");
+
+            // 3e. A restore keeps the User Banks and the voice selection
+            auto liveState = [](const juce::MemoryBlock& state) {
+                juce::MemoryBlock blob;
+                if (auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), int(state.getSize()))) {
+                    juce::MemoryOutputStream out(blob, false);
+                    juce::Base64::convertFromBase64(out, xml->getStringAttribute("liveEditB64"));
+                }
+                return blob;
+            };
+            if (plain >= 0) {
+                auto saver = romProc();
+                saver->uiSelectBankAndPatch(0, 37);
+                pumpBlocks(*saver, 40);
+                saver->uiSetParamValue(pss680::ParamId::Op1Mul, 5.0f);
+                pumpBlocks(*saver, 40);
+                saver->uiSelectBankAndPatch(0, 3);
+                runEditor(*saver, 10);
+                juce::MemoryBlock saved;
+                saver->getStateInformation(saved);
+                auto loader = romProc();
+                loader->uiSelectBankAndPatch(0, 10);
+                runEditor(*loader, 10);
+                loader->setStateInformation(saved.getData(), int(saved.getSize()));
+                runEditor(*loader, 24);
+                juce::MemoryBlock restored;
+                loader->getStateInformation(restored);
+                const auto before = liveState(saved);
+                const auto after = liveState(restored);
+                const auto* b = static_cast<const uint8_t*>(before.getData());
+                const auto* a = static_cast<const uint8_t*>(after.getData());
+                // The SRAM ($2000) follows a 12-byte header. User Bank 1 is at $25B9.
+                constexpr size_t kBank1 = 12 + 0x5B9;
+                const bool sized = before.getSize() == after.getSize() && before.getSize() >= kBank1 + 32;
+                const bool bankKept = sized && std::memcmp(b + kBank1, a + kBank1, 32) == 0;
+                const int voiceBefore = sized ? b[5] : -1;
+                const int voiceAfter = sized ? a[5] : -1;
+                const bool selectionKept = loader->activeBankIndex() == saver->activeBankIndex()
+                                        && loader->activePatchIndex() == saver->activePatchIndex();
+                std::printf("    User Bank 1 kept=%d, firmware voice %d -> %d, bank/patch %d/%d -> %d/%d\n",
+                            int(bankKept), voiceBefore, voiceAfter, saver->activeBankIndex(),
+                            saver->activePatchIndex(), loader->activeBankIndex(), loader->activePatchIndex());
+                check(bankKept && voiceBefore == voiceAfter && selectionKept,
+                      "A restore keeps the User Banks and the voice selection");
+            }
         }
 
         // 4. try_to_lock miss MUST clear midiMessages
