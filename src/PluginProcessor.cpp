@@ -1696,6 +1696,9 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                 midiCc_.restoreState(root);
             if (isLegacyV1)
                 midiCc_.clearPerformance();
+            // The SRAM and the engine have the voice. A full resync keeps the User Banks.
+            if (liveRestored && patchRestored)
+                effectiveValsInit_ = false;
             syncStandaloneParamsFromApvtsLocked();
             masterVolume_.store(apvts_.getRawParameterValue("master_volume")->load(), std::memory_order_relaxed);
 
