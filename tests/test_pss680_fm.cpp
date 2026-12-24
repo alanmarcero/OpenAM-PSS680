@@ -482,6 +482,36 @@ int main() {
         check(maxDiff < 1e-6f, "Standalone glide and vibrato delay match across host block sizes");
     }
 
+    // 10. FM and drum level steps ramp instead of jumping at a block boundary
+    {
+        auto renderAfterStep = [](float levelBefore, std::vector<float>& fmOut, std::vector<float>& drumOut) {
+            Pss680StandaloneFmEngine eng;
+            eng.prepare(48000.0);
+            eng.setParam(ParamId::FxChorus, 0.0f);
+            eng.setParam(ParamId::FmLevel, levelBefore);
+            eng.setParam(ParamId::DrumLevel, levelBefore);
+            eng.noteOn(60, 100);
+            eng.triggerDrumPad(1, 7, 0.9f);
+            std::vector<float> l(2400), r(2400);
+            eng.renderAudioMulti(l.data(), r.data(), nullptr, nullptr, nullptr, nullptr, 2400);
+            eng.setParam(ParamId::FmLevel, 1.0f);
+            eng.setParam(ParamId::DrumLevel, 1.0f);
+            std::vector<float> fmR(8), drumR(8);
+            eng.renderAudioMulti(l.data(), r.data(), fmOut.data(), fmR.data(), drumOut.data(), drumR.data(), 8);
+        };
+        auto peakOf = [](const std::vector<float>& v) {
+            return std::accumulate(v.begin(), v.end(), 0.0f, [](float m, float x) { return std::max(m, std::abs(x)); });
+        };
+        std::vector<float> fmStep(8), drumStep(8), fmRef(8), drumRef(8);
+        renderAfterStep(0.0f, fmStep, drumStep);
+        renderAfterStep(1.0f, fmRef, drumRef);
+        const float fmRatio = peakOf(fmStep) / std::max(1e-9f, peakOf(fmRef));
+        const float drumRatio = peakOf(drumStep) / std::max(1e-9f, peakOf(drumRef));
+        std::printf("  Level step 0 -> 1, first 8 samples vs steady level: FM %.3f, drums %.3f\n", fmRatio, drumRatio);
+        check(peakOf(fmRef) > 0.01f && peakOf(drumRef) > 0.01f && fmRatio < 0.1f && drumRatio < 0.1f,
+              "FM Level and Drum Level steps ramp in over the first samples");
+    }
+
     std::printf("=== Standalone FM & Silicon Result: %s (%d failures) ===\n",
                 gFails == 0 ? "PASS" : "FAIL", gFails);
     return gFails == 0 ? 0 : 1;
