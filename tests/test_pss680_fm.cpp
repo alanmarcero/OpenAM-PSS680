@@ -451,6 +451,37 @@ int main() {
               "Standalone percussion decay fades smoothly through <-65 dB without early cutoff");
     }
 
+    // 9. Glide and vibrato delay (VDT) do not depend on the host block size
+    {
+        auto renderGlide = [](int blockSize) {
+            Pss680StandaloneFmEngine eng;
+            eng.prepare(48000.0);
+            VoicePatch vp = VoicePatch::makeDefault(0);
+            vp.bytes[22] = 40; // VDT: 1 s vibrato delay
+            eng.setVoicePatch(vp, false);
+            eng.setParam(ParamId::FxPortamento, 1.0f);
+            eng.setParam(ParamId::PortamentoSpeed, 1.0f);
+            std::vector<float> outL(48000), outR(48000);
+            auto renderRange = [&](int from, int to) {
+                for (int pos = from; pos < to; pos += blockSize)
+                    eng.renderAudioMulti(outL.data() + pos, outR.data() + pos, nullptr, nullptr, nullptr, nullptr,
+                                         std::min(blockSize, to - pos));
+            };
+            eng.noteOn(48, 100);
+            renderRange(0, 4800);
+            eng.noteOn(60, 100);
+            renderRange(4800, 48000);
+            return outL;
+        };
+        const auto small = renderGlide(64);
+        const auto large = renderGlide(2048);
+        float maxDiff = 0.0f;
+        for (size_t i = 0; i < small.size(); ++i)
+            maxDiff = std::max(maxDiff, std::abs(small[i] - large[i]));
+        std::printf("  Glide + VDT, 64 vs 2048-sample blocks: max diff %.6f\n", maxDiff);
+        check(maxDiff < 1e-6f, "Standalone glide and vibrato delay match across host block sizes");
+    }
+
     std::printf("=== Standalone FM & Silicon Result: %s (%d failures) ===\n",
                 gFails == 0 ? "PASS" : "FAIL", gFails);
     return gFails == 0 ? 0 : 1;
