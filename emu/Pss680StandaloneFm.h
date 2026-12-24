@@ -148,6 +148,8 @@ private:
     bool  analogLpf_        = true;
     float fmLevel_          = 1.0f;
     float drumLevel_        = 1.0f;
+    LinearGainRamp fmLevelRamp_{};
+    LinearGainRamp drumLevelRamp_{};
     float masterVolume_     = 0.90f;
 
     int   currentVoice_     = 0;
