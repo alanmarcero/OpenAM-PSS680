@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0.5 - 2026-12-24
+
+### Fixed
+- A note-off that the host sends in an empty (zero-sample) block ends the note.
+- In ROM mode, FM Synth Level and PCM Drum Level change the level again (they had no effect).
+- Selecting a voice sets VIBRATO and SUSTAIN to that voice's values, so a saved session plays back as it sounded.
+- With no editor open, a MIDI Program Change sets VIBRATO and SUSTAIN to the new voice's values, so a session saved after it plays back as it sounded.
+- In ROM mode, loading a saved session restores the active voice, the User Banks and the effect settings again. Since v2.0.0, a load ignored the saved ROM state, so the session could come back on another voice or with SUSTAIN changed.
+- In ROM mode, loading a session keeps every User Bank as saved. Before, the load could copy the session's voice into the User Bank that receives edits.
+- The plugin reports a 138 s tail (it reported 3 s), which covers the slowest release, so offline bounces keep the whole release.
+- Without the ROMs, glide and vibrato delay no longer depend on the host block size, and FM Level and Drum Level changes ramp instead of stepping.
+- The SoftClip limiter passes audio below 0.70 of its ceiling unchanged.
+- Standalone crash recovery checks the settings file the app writes, and validator runs no longer overwrite the last-session file.
+- The ROM search finds any zip in Downloads whose name contains pss680.
+- The preset docs count the Alan M bank (359 patches in all).
+
 ## 2.0.4 - 2026-12-23
 
 ### Fixed
