@@ -134,7 +134,7 @@ public:
     void pressDemoButton();
     void pressStartStop();
     void pressSynchroStart();
-    void pressIntroFill();
+    void pressSynchroBreak();
     void pressFillIn(int fill1to3);
     void pressAccompMode(int mode0to2);
     void pressOrchMute(int orchIdx0to3);

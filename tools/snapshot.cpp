@@ -537,6 +537,23 @@ int runFullUiTests() {
                 std::printf("    PARAMETER CHANGE symbols, top to bottom: ROM %s, no ROM %s\n", romSymbols.c_str(), fmSymbols.c_str());
                 check(romSymbols == "9ab" && fmSymbols == "9ab",
                       "Each PARAMETER CHANGE button calls up the parameter printed on it");
+
+                // 3i. SYNCHRO START/ENDING starts the rhythm with the next accompaniment key.
+                // SYNCHRO BREAK switches its LED. The LED is on after a reset.
+                auto startProc = romProc();
+                pumpBlocks(*startProc, 235);
+                startProc->uiPressSynchroStart();
+                pumpBlocks(*startProc, 24);
+                startProc->uiSetKeyboardKey(0, true, 100);
+                pumpBlocks(*startProc, 24);
+                const bool synchroStarts = startProc->getUiSnapshot().panel.rhythmPlaying;
+                auto breakProc = romProc();
+                pumpBlocks(*breakProc, 235);
+                breakProc->uiPressSynchroBreak();
+                pumpBlocks(*breakProc, 24);
+                const bool breakLedOff = !breakProc->getUiSnapshot().panel.synchroLed;
+                std::printf("    SYNCHRO START then C1: rhythm %d; SYNCHRO BREAK LED off: %d\n", int(synchroStarts), int(breakLedOff));
+                check(synchroStarts && breakLedOff, "SYNCHRO START/ENDING and SYNCHRO BREAK drive their own firmware switches");
             }
         }
 

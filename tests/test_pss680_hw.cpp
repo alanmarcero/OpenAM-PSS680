@@ -247,17 +247,16 @@ int main() {
         std::printf("  Value +/- tempo: 120 -> %u -> %u\n", tmpUp, tmpBack);
         check(tmpUp == 121 && tmpBack == 120, "Physical Value + / - (Key R10 B6/B7) adjusts Tempo 120 -> 121 -> 120");
 
-        // Verify Synchro Start (Key R6 B7) toggles synchro LED
         bool sync0 = b2.getPanelState().synchroLed;
-        b2.pressSynchroStart();
+        b2.pressSynchroBreak();
         pumpMs(b2, 120);
         bool sync1 = b2.getPanelState().synchroLed;
-        b2.pressSynchroStart();
+        b2.pressSynchroBreak();
         pumpMs(b2, 120);
         bool sync2 = b2.getPanelState().synchroLed;
-        std::printf("  Synchro Start LED: init=%d -> press1=%d -> press2=%d (disp11=0x%02X)\n",
+        std::printf("  Synchro Break LED: init=%d -> press1=%d -> press2=%d (disp11=0x%02X)\n",
                     sync0, sync1, sync2, b2.getPanelState().dispRegs[11]);
-        check(sync1 != sync0 && sync2 == sync0, "Physical Synchro Start (Key R6 B7) toggles hardware Synchro LED");
+        check(sync1 != sync0 && sync2 == sync0, "Physical Synchro Break (Key R6 B7) toggles hardware Synchro LED");
 
         // Verify selectStyleNumber(42) through real front-panel STYLE + '4' + '2' sequence!
         b2.selectStyleNumber(42);
