@@ -11,6 +11,8 @@
 namespace {
 
 constexpr size_t kMaxZipUncompressedBytes = 16u * 1024u * 1024u;
+// After a restore, the panel sync waits until the firmware input is idle for 0.1 s at 48 kHz.
+constexpr int kRomRestoreSettleSamples = 4800;
 
 template <size_t N>
 void copyCString(char (&dst)[N], const char* src) noexcept {
@@ -1310,6 +1312,12 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 
     if (useHardwareRoms) {
         const auto hwSt = board_.getPanelState();
+        if (romRestoreSettleSamples_ > 0) {
+            lastRomVoice_ = hwSt.currentVoice;
+            lastRomVoiceBytes_ = hwSt.activeVoiceBytes;
+            romRestoreSettleSamples_ = board_.isInputIdle() ? romRestoreSettleSamples_ - numSamples
+                                                            : kRomRestoreSettleSamples;
+        }
         if (hwSt.currentVoice != lastRomVoice_ || hwSt.activeVoiceBytes != lastRomVoiceBytes_) {
             const bool voiceChanged = (hwSt.currentVoice != lastRomVoice_);
             lastRomVoice_ = hwSt.currentVoice;
@@ -1694,6 +1702,9 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
             // Only send selectVoiceNumber when live state didn't already restore a Custom Bank (250..254).
             if (board_.isLoaded() && !liveRestored)
                 board_.selectVoiceNumber(savedProg);
+            // Keep the restored values. Ignore a waiting firmware report and the reports that the restore causes.
+            romRestoreSettleSamples_ = board_.isLoaded() ? kRomRestoreSettleSamples : 0;
+            pendingApvtsSync_.store(false, std::memory_order_release);
 
             if (!isLegacyV1) {
                 if (auto abTree = root.getChildWithName("OpenAMAbCompare"); abTree.isValid()) {

@@ -359,6 +359,7 @@ private:
     std::array<float, pss680::kParamCount> lastEffectiveVals_{};
     bool effectiveValsInit_ = false;
     uint8_t lastRomVoice_ = 0xFFu;
+    int romRestoreSettleSamples_ = 0;
     std::array<uint8_t, 32> lastRomVoiceBytes_{};
     suite::StateUndoManager undo_;
     suite::AbCompareSlots abSlots_;
