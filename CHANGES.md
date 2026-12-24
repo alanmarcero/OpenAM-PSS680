@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.6 - 2026-12-24
+
+### Fixed
+- In ROM mode, voice-parameter automation in small host blocks no longer silences the notes that follow it. Before, a new note could stay silent for 2 to 3 s after the automation stopped.
+
 ## 2.0.5 - 2026-12-24
 
 ### Fixed
