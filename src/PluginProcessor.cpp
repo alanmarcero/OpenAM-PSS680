@@ -1013,6 +1013,9 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
     if (numSamples <= 0 || buffer.getNumChannels() <= 0) {
+        // A VST3 host can send MIDI in a zero-sample call.
+        for (const auto metadata : midiMessages)
+            deferredMidi_.addEvent(metadata.data, metadata.numBytes, 0);
         midiMessages.clear();
         return;
     }
