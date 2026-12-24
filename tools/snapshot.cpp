@@ -462,11 +462,12 @@ int runFullUiTests() {
             }
 
             // 3f. After OP1 MUL automation in ROM mode, a new note plays at its earlier level
-            auto automatedLevels = [&](int block, int waitBlocks) {
+            int firmwareVoice = -1;
+            auto automatedLevels = [&](const char* paramId, int block, int waitBlocks) {
                 auto p = romProc();
                 p->setCurrentProgram(0);
                 pumpBlocks(*p, 235);
-                auto* mul = p->apvts().getParameter("op1_mul");
+                auto* param = p->apvts().getParameter(paramId);
                 juce::Random rng(99);
                 // Renders a 0.5 s C3 in the given block size and returns its RMS in dB.
                 auto heldNote = [&](bool automate) {
@@ -474,7 +475,7 @@ int runFullUiTests() {
                     double sum = 0.0;
                     for (int i = 0; i < 24000 / block; ++i) {
                         if (automate)
-                            mul->setValueNotifyingHost(rng.nextFloat());
+                            param->setValueNotifyingHost(rng.nextFloat());
                         juce::MidiBuffer m;
                         if (i == 0)
                             m.addEvent(juce::MidiMessage::noteOn(1, 48, uint8_t(100)), 0);
@@ -487,20 +488,29 @@ int runFullUiTests() {
                     }
                     return 10.0 * std::log10(sum / 24000.0 + 1e-30);
                 };
-                const float def = mul->getValue();
+                const float def = param->getValue();
                 const double base = heldNote(false);
                 heldNote(true);
-                mul->setValueNotifyingHost(def);
+                param->setValueNotifyingHost(def);
                 pumpBlocks(*p, waitBlocks);
                 const double after = heldNote(false);
-                std::printf("    OP1 MUL automation in %d-sample blocks: note before %.2f dB, %d blocks after %.2f dB\n", block,
-                            base, waitBlocks, after);
+                firmwareVoice = p->getUiSnapshot().panel.currentVoice;
+                std::printf("    %s automation in %d-sample blocks: note before %.2f dB, %d blocks after %.2f dB\n", paramId,
+                            block, base, waitBlocks, after);
                 return std::abs(after - base);
             };
             if (plain >= 0) {
-                const double fine = automatedLevels(16, 28);
-                const double coarse = automatedLevels(512, 5);
+                const double fine = automatedLevels("op1_mul", 16, 28);
+                const double coarse = automatedLevels("op1_mul", 512, 5);
                 check(fine < 1.5 && coarse < 1.5, "After OP1 MUL automation in ROM mode, a new note plays at its earlier level");
+
+                // 3g. A note 0.05 s after Voice automation plays the final voice at its earlier level.
+                const double voiceFine = automatedLevels("voice", 16, 5);
+                const int fineVoice = firmwareVoice;
+                const double voiceCoarse = automatedLevels("voice", 512, 5);
+                std::printf("    firmware voice after the notes: %d and %d\n", fineVoice, firmwareVoice);
+                check(voiceFine < 1.5 && voiceCoarse < 1.5 && fineVoice == 0 && firmwareVoice == 0,
+                      "After Voice automation in ROM mode, a new note plays the final voice at its earlier level");
             }
         }
 
