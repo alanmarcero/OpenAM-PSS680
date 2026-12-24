@@ -280,12 +280,14 @@ int runFullUiTests() {
                 return (p.uiGetParamValue(pss680::ParamId::FxVibrato) >= 0.5f) == vibrato
                     && (p.uiGetParamValue(pss680::ParamId::FxSustain) >= 0.5f) == sustain;
             };
-            auto reloadDiff = [&](OpenAmPss680Processor& p) {
+            // The envelope counter runs free, so both instances render the same number of blocks before the note.
+            auto reloadDiff = [&](OpenAmPss680Processor& p, int blocksAhead) {
                 const auto heard = renderC4(p);
                 juce::MemoryBlock saved;
                 p.getStateInformation(saved);
                 auto reloaded = fresh();
                 reloaded->setStateInformation(saved.getData(), int(saved.getSize()));
+                pumpBlocks(*reloaded, blocksAhead);
                 const auto replayed = renderC4(*reloaded);
                 float maxDiff = 0.0f;
                 for (size_t i = 0; i < heard.size(); ++i)
@@ -297,7 +299,7 @@ int runFullUiTests() {
             const bool pianoFx = fxIs(*live, false, false);
             live->uiSelectBankAndPatch(0, 37);
             const bool harpFx = fxIs(*live, false, true);
-            const float maxDiff = reloadDiff(*live);
+            const float maxDiff = reloadDiff(*live, 0);
             std::printf("    Piano 1 effects match=%d, Harp effects match=%d, reload max diff=%.6f\n",
                         int(pianoFx), int(harpFx), maxDiff);
             check(harpFx && pianoFx, "Selecting a factory voice sets VIBRATO and SUSTAIN to the voice's own settings");
@@ -310,7 +312,7 @@ int runFullUiTests() {
             pumpBlocks(*midiLive, 1, &harpPc);
             juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
             const bool midiHarpFx = fxIs(*midiLive, false, true);
-            const float midiMaxDiff = reloadDiff(*midiLive);
+            const float midiMaxDiff = reloadDiff(*midiLive, 1);
             std::printf("    MIDI Program Change: Harp effects match=%d, reload max diff=%.6f\n",
                         int(midiHarpFx), midiMaxDiff);
             check(midiHarpFx, "A MIDI Program Change sets VIBRATO and SUSTAIN with no editor open");
