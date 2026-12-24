@@ -297,6 +297,11 @@ int runFullUiTests() {
                   p.processBlockBypassed(b, m);
               }),
               "Note-off sent while the host bypasses the plugin still releases the note");
+        check(tailAfterRelease([](OpenAmPss680Processor& p, juce::AudioBuffer<float>&, juce::MidiBuffer& m) {
+                  juce::AudioBuffer<float> empty(2, 0);
+                  p.processBlock(empty, m);
+              }),
+              "Note-off in a zero-sample block still releases the note");
 
         // 5. File exports (.syx, .zip w/ temp cleanup, isolated WAV, Ch 16 MIDI clip)
         {
