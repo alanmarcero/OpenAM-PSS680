@@ -295,6 +295,7 @@ private:
     void enqueueCmd(const UiCmd& cmd) noexcept;
     void drainUiCommandsLocked();
     void sendPendingRomVoiceLocked();
+    void sendPendingRomVoiceSelectLocked();
     void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
     void flushMidiOutLocked(juce::MidiBuffer& outMidi);
     void sendAllTrackedNoteOffsLocked();
@@ -363,6 +364,9 @@ private:
     int romVoiceDumpBank_ = 0;
     int romVoiceDumpWaitSamples_ = 0;
     std::array<uint8_t, 32> romVoiceDumpBytes_{};
+    int romVoiceSelectPending_ = -1;
+    int romVoiceSelectSent_ = 0;
+    int romVoiceSelectWaitSamples_ = 0;
     uint8_t lastRomVoice_ = 0xFFu;
     int romRestoreSettleSamples_ = 0;
     std::array<uint8_t, 32> lastRomVoiceBytes_{};

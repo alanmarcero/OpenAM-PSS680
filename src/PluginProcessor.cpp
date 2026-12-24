@@ -15,6 +15,8 @@ constexpr size_t kMaxZipUncompressedBytes = 16u * 1024u * 1024u;
 constexpr int kRomRestoreSettleSamples = 4800;
 // The firmware stores a dump in about 30 ms. The processor waits at most 1 s at 48 kHz.
 constexpr int kRomDumpWaitSamples = 48000;
+// The firmware loads a voice in about 20 ms. The processor waits at most 1 s at 48 kHz.
+constexpr int kRomVoiceSelectWaitSamples = 48000;
 
 template <size_t N>
 void copyCString(char (&dst)[N], const char* src) noexcept {
@@ -988,6 +990,20 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
     sendPendingRomVoiceLocked();
 }
 
+// The firmware loads a voice more slowly than automation can select one.
+// So send only the latest selection, after the firmware shows the previous one.
+void OpenAmPss680Processor::sendPendingRomVoiceSelectLocked() {
+    if (romVoiceSelectPending_ < 0 || romVoiceSelectWaitSamples_ > 0 || !board_.isLoaded())
+        return;
+    romVoiceSelectSent_ = romVoiceSelectPending_;
+    romVoiceSelectPending_ = -1;
+    romVoiceSelectWaitSamples_ = kRomVoiceSelectWaitSamples;
+    if (hwChannelFilterTouched_.load(std::memory_order_relaxed))
+        board_.selectVoiceViaPanel(romVoiceSelectSent_);
+    if (!hwChannelFilterTouched_.load(std::memory_order_relaxed))
+        board_.selectVoiceNumber(romVoiceSelectSent_);
+}
+
 // Automation can send dumps faster than the firmware reads them. A dump that arrives while the firmware
 // stores the previous one can leave a wrong voice playing. So send only the latest edit, after the store.
 // A voice selection cancels a waiting edit.
@@ -1245,6 +1261,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 pendingApvtsSync_.store(true, std::memory_order_release);
             }
             romVoiceSendPending_ = false;
+            romVoiceSelectPending_ = -1;
             if (useHardwareRoms)
                 board_.sendMidiMessage(raw, size_t(rawSize));
             return;
@@ -1317,6 +1334,10 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             romVoiceDumpWaitSamples_ = board_.readCustomVoice(romVoiceDumpBank_) == romVoiceDumpBytes_
                                            ? 0 : romVoiceDumpWaitSamples_ - numSamples;
         const auto hwSt = board_.getPanelState();
+        if (romVoiceSelectWaitSamples_ > 0)
+            romVoiceSelectWaitSamples_ = hwSt.currentVoice == romVoiceSelectSent_ ? 0
+                                                                                  : romVoiceSelectWaitSamples_ - numSamples;
+        sendPendingRomVoiceSelectLocked();
         if (romRestoreSettleSamples_ > 0) {
             lastRomVoice_ = hwSt.currentVoice;
             lastRomVoiceBytes_ = hwSt.activeVoiceBytes;
@@ -1494,6 +1515,7 @@ void OpenAmPss680Processor::uiSelectBankAndPatch(int bankIdx, int patchIdx) {
         std::lock_guard<std::mutex> lock(boardMutex_);
         pendingPatch_ = effectivePatch;
         romVoiceSendPending_ = false;
+        romVoiceSelectPending_ = -1;
         standaloneFm_.setVoicePatch(effectivePatch, bi == 0);
         if (bi == 0)
             standaloneFm_.setCurrentVoiceIndex(pi, false, 0);
@@ -1504,10 +1526,8 @@ void OpenAmPss680Processor::uiSelectBankAndPatch(int bankIdx, int patchIdx) {
 
         if (board_.isLoaded()) {
             if (bi == 0) {
-                if (hwChannelFilterTouched_.load(std::memory_order_relaxed))
-                    board_.selectVoiceViaPanel(pi);
-                if (!hwChannelFilterTouched_.load(std::memory_order_relaxed))
-                    board_.selectVoiceNumber(pi);
+                romVoiceSelectPending_ = pi;
+                sendPendingRomVoiceSelectLocked();
             }
             if (bi != 0) {
                 const int targetSlot = (bi == 4) ? std::clamp(pi, 0, 4)
