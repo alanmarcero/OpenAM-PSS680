@@ -16,6 +16,19 @@
 - Extended `YM3420` carrier precision to 21-bit and smoothed percussion release floor for fade-outs without abrupt cutoff.
 - Removed manufacturer brand names from faceplate, presets, UI, and docs.
 
+## 2.0.1 - 2026-12-22
+
+### Fixed & Changed
+- Added `Alan M Bank A` as the default startup bank; the factory and open-web banks stay selectable.
+- Fixed `YM3420` EG increment rates, `RR=0` release, the `D1L=0` transition and the FM modulation shift, and moved to a 23-bit phase accumulator.
+- Charged the 65C02 page-cross cycle on `ASL`/`LSR`/`ROL`/`ROR abs,X` and carried cycle overshoot across FM samples.
+- Fixed the standalone LKS curve, the reverb tail at `RR=0` and drum pitch scaling across sample rates; added cubic Hermite resampling, a 4-pole reconstruction filter and a C1 soft-clip knee at +/-0.88.
+- Ramped master gain over 5 ms and switched the Stereo Chorus to cubic Hermite delay interpolation.
+- Released held notes when the host bypasses the plugin, kept MIDI from a block that misses the board lock, and stopped firmware MIDI echoes from retriggering routed notes.
+- Persisted SysEx and deep-editor edits in the Custom Bank preset mirror, guarded the APVTS sync against a race, and fixed panel and editor control mappings.
+- Fixed aux latency compensation and the Safety Limiter latency report in Zero Latency mode, and reset the MIDI out framer on processor reset.
+- Added an app icon, fixed the Windows and GCC builds, and limited CI builds to `v*` tags.
+
 ## 2.0.0 - 2026-12-16
 
 ### Hardware Faceplate Redesign, Wheels, Bloom FX & Collapsible Full FM Editor
