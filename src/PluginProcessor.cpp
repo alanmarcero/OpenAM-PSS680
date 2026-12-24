@@ -1628,6 +1628,13 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                                                  : root.getProperty("tc5565_nvram_b64").toString();
         const juce::String liveB64 = root.getProperty("liveEditB64").toString();
         const juce::String vpB64 = root.getProperty("activeVoice33B64").toString();
+        // v1 states use the JUCE MemoryBlock encoding. v2 states use standard Base64.
+        auto decodeBlob = [isLegacyV1](const juce::String& text, juce::MemoryBlock& mb) {
+            if (isLegacyV1)
+                return mb.fromBase64Encoding(text);
+            juce::MemoryOutputStream out(mb, false);
+            return juce::Base64::convertFromBase64(out, text);
+        };
 
         bool extRestored = false;
         auto restoredLimMode = suite::SafetyLimiter::Mode::SoftClip;
@@ -1638,7 +1645,7 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
             std::lock_guard<std::mutex> lock(boardMutex_);
             if (nvramB64.isNotEmpty() && liveB64.isEmpty()) {
                 juce::MemoryBlock mb;
-                if (mb.fromBase64Encoding(nvramB64) && mb.getSize() == pss680::Pss680Board::kSramSize) {
+                if (decodeBlob(nvramB64, mb) && mb.getSize() == pss680::Pss680Board::kSramSize) {
                     board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
                     if (board_.isLoaded()) {
                         board_.reset(false);
@@ -1651,7 +1658,7 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
             bool liveRestored = false;
             if (liveB64.isNotEmpty()) {
                 juce::MemoryBlock mb;
-                if (mb.fromBase64Encoding(liveB64))
+                if (decodeBlob(liveB64, mb))
                     liveRestored = board_.loadLiveEditState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
             }
 
@@ -1663,7 +1670,7 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
             bool patchRestored = false;
             if (vpB64.isNotEmpty()) {
                 juce::MemoryBlock mb;
-                if (mb.fromBase64Encoding(vpB64) && mb.getSize() == 33) {
+                if (decodeBlob(vpB64, mb) && mb.getSize() == 33) {
                     pss680::VoicePatch vp;
                     std::memcpy(vp.bytes.data(), mb.getData(), 33);
                     standaloneFm_.setVoicePatch(vp, false);

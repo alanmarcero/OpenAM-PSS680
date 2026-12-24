@@ -331,6 +331,73 @@ int runFullUiTests() {
             check(lastLoudSec > 60.0 && lastLoudSec <= tail, "The longest release falls 60 dB inside the reported tail");
         }
 
+        // 3d. With the editor open, a restored ROM-mode state keeps its parameters and voice selection
+        // The check needs the ROMs in ./roms.
+        {
+            const auto romDir = juce::File::getCurrentWorkingDirectory().getChildFile("roms");
+            auto romProc = [&] {
+                auto p = std::make_unique<OpenAmPss680Processor>();
+                p->setStorageRootForTest(tempRoot);
+                p->setPlayConfigDetails(0, 2, 48000.0, 512);
+                p->prepareToPlay(48000.0, 512);
+                if (!p->loadRomsFromFolderOrZip(romDir))
+                    return std::unique_ptr<OpenAmPss680Processor>();
+                pumpBlocks(*p, 40);
+                return p;
+            };
+            auto runEditor = [](OpenAmPss680Processor& p, int steps) {
+                for (int i = 0; i < steps; ++i) {
+                    pumpBlocks(p, 4);
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+                }
+            };
+            // Returns -1 when the ROMs are missing.
+            auto restoreChanges = [&](int savedVoice, bool edit, int loaderVoice) {
+                auto saver = romProc();
+                if (saver == nullptr)
+                    return -1;
+                saver->uiSelectBankAndPatch(0, savedVoice);
+                pumpBlocks(*saver, 40);
+                if (edit) {
+                    saver->uiSetParamValue(pss680::ParamId::Op1Mul, 5.0f);
+                    saver->uiSetParamValue(pss680::ParamId::FxSustain, 0.0f);
+                    pumpBlocks(*saver, 40);
+                }
+                juce::MemoryBlock saved;
+                saver->getStateInformation(saved);
+
+                auto loader = romProc();
+                std::unique_ptr<OpenAmPss680Editor> ed(static_cast<OpenAmPss680Editor*>(loader->createEditor()));
+                loader->uiSelectBankAndPatch(0, loaderVoice);
+                runEditor(*loader, 10);
+                loader->setStateInformation(saved.getData(), int(saved.getSize()));
+                runEditor(*loader, 24);
+                int changed = 0;
+                for (const auto& sp : pss680::kParamSpecs) {
+                    const float before = saver->apvts().getRawParameterValue(sp.apvtsId)->load();
+                    const float after = loader->apvts().getRawParameterValue(sp.apvtsId)->load();
+                    if (std::abs(after - before) > 1e-4f) {
+                        ++changed;
+                        std::printf("      %s: saved %.2f, after %.2f\n", sp.name, before, after);
+                    }
+                }
+                if (loader->activeBankIndex() != saver->activeBankIndex()
+                    || loader->activePatchIndex() != saver->activePatchIndex())
+                    ++changed;
+                std::printf("    Voice %d (edited=%d) restored over voice %d: %d changes, bank/patch %d/%d -> %d/%d\n",
+                            savedVoice, int(edit), loaderVoice, changed, saver->activeBankIndex(),
+                            saver->activePatchIndex(), loader->activeBankIndex(), loader->activePatchIndex());
+                return changed;
+            };
+            const int plain = restoreChanges(37, false, 3);
+            const int edited = restoreChanges(37, true, 3);
+            if (plain < 0)
+                std::printf("    Skipped: no PSS-680 ROMs in ./roms\n");
+            if (plain >= 0)
+                check(plain == 0 && edited == 0,
+                      "With the editor open, a restored ROM-mode state keeps its parameters and voice selection");
+        }
+
         // 4. try_to_lock miss MUST clear midiMessages
         {
             juce::AudioBuffer<float> b(2, 128);
