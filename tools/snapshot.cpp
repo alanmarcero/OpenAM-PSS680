@@ -934,6 +934,34 @@ int runFullUiTests() {
             proc.uiClearAllKeys();
             const float postPanic = pumpBlocks(proc, 4);
             check(!proc.getUiSnapshot().keysDown[24] && postPanic < 0.005f, "Panic immediately silences held notes");
+
+            // One ORCH, AR or VALUE + press acts once in standalone mode.
+            const auto orchLeds = proc.getUiSnapshot().panel.bankLeds;
+            proc.uiPressOrchMute(0);
+            pumpBlocks(proc, 2);
+            const bool orchToggled = proc.getUiSnapshot().panel.bankLeds != orchLeds;
+            proc.uiPressOrchMute(0);
+            proc.uiPressSynthButton(3);
+            proc.uiPressSynthButton(0);
+            pumpBlocks(proc, 2);
+            const char firstAr = proc.getUiSnapshot().panel.rightDisplay[0];
+            proc.uiPressSynthButton(0);
+            pumpBlocks(proc, 2);
+            const char secondAr = proc.getUiSnapshot().panel.rightDisplay[0];
+            const float tl0 = proc.uiGetParamValue(pss680::ParamId::Op2Tl);
+            proc.uiSetParamValue(pss680::ParamId::Op2Tl, 50.0f);
+            proc.uiPressSynthButton(3);
+            pumpBlocks(proc, 2);
+            proc.uiPressValueStep(1);
+            pumpBlocks(proc, 2);
+            const int shownTl = std::atoi(proc.getUiSnapshot().panel.rightDisplay.c_str() + 1);
+            const float stepTl = proc.uiGetParamValue(pss680::ParamId::Op2Tl);
+            proc.uiSetParamValue(pss680::ParamId::Op2Tl, tl0);
+            pumpBlocks(proc, 2);
+            std::printf("    one press each: ORCH LED changed %d, AR shows %c then %c, OP2 TL 50 -> shown %d, parameter %.0f\n",
+                        int(orchToggled), firstAr, secondAr, shownTl, stepTl);
+            check(orchToggled && firstAr == '0' && secondAr == '1' && shownTl == 51 && stepTl == 51.0f,
+                  "In standalone mode one ORCH, AR or VALUE + press acts one time");
         }
 
         // 11. Suite Backport Regressions: mono multi-bus & oversized mono chunking, lockMasterSection recall,
