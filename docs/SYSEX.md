@@ -54,7 +54,7 @@ OpenAM-PSS680 sizes its UART RX/TX rings (`kMidiRingCap`), `sysexTxFifo_`, and `
 
 ## 2. Verified Open-Web Preset Sources (259 Unique Voices, Zero ROMs)
 
-All 259 bundled voices pass strict Format `00H` validation (length `72`, header `F0 43 76 00`, every nibble `<= 0x0F`, exact two's-complement checksum, trailer `F7`), deduplication ignoring `B[0]`, and bit-exact decode/re-encode round-trip verification (`test_pss680_sysex`):
+All 259 bundled open-web voices pass strict Format `00H` validation (length `72`, header `F0 43 76 00`, every nibble `<= 0x0F`, exact two's-complement checksum, trailer `F7`), deduplication ignoring `B[0]`, and bit-exact decode/re-encode round-trip verification (`test_pss680_sysex`):
 
 1. **PSS-680 Factory Voices (`00-99`, 100 voices):**
    - Source: `https://raw.githubusercontent.com/BobanSpasic/PSS-Revive/main/voices/PSS-780%20ROM%20voices.zip`
