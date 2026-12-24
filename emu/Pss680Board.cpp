@@ -112,6 +112,8 @@ void Pss680Board::updateReconFilter() {
 void Pss680Board::prepare(double hostSampleRate) {
     hostSampleRate_ = (hostSampleRate > 8000.0) ? hostSampleRate : 48000.0;
     chorus_.prepare(hostSampleRate_);
+    fmLevelRamp_.prepare(hostSampleRate_);
+    drumLevelRamp_.prepare(hostSampleRate_);
     updateReconFilter();
 }
 
@@ -452,7 +454,7 @@ void Pss680Board::renderAudioMulti(float* mainL, float* mainR,
         const float c1 = 0.5f * (y2 - y0);
         const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
         const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
-        const float fmMono = ((c3 * frac + c2) * frac + c1) * frac + y1;
+        const float fmMono = (((c3 * frac + c2) * frac + c1) * frac + y1) * fmLevelRamp_.next(fmLevel_);
 
         float fmL = 0.0f;
         float fmR = 0.0f;
@@ -461,6 +463,9 @@ void Pss680Board::renderAudioMulti(float* mainL, float* mainR,
         float drumL = 0.0f;
         float drumR = 0.0f;
         ryp7_.clockSample(hostSampleRate_, drumL, drumR);
+        const float drumGain = drumLevelRamp_.next(drumLevel_);
+        drumL *= drumGain;
+        drumR *= drumGain;
 
         const float sL = softLimitSample(fmL + drumL);
         const float sR = softLimitSample(fmR + drumR);

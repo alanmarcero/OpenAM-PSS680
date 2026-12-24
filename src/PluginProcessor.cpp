@@ -1059,6 +1059,8 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     drainUiCommandsLocked();
 
     const bool useHardwareRoms = board_.isLoaded();
+    board_.setMixLevels(standaloneFm_.getParam(pss680::ParamId::FmLevel),
+                        standaloneFm_.getParam(pss680::ParamId::DrumLevel));
     if (useHardwareRoms && rt.sendDawMidiClock) {
         double hostBpm = 120.0;
         bool hostPlaying = false;
