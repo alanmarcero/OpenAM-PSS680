@@ -294,7 +294,6 @@ private:
     bool importPresetZip(const juce::File& zipFile);
     void enqueueCmd(const UiCmd& cmd) noexcept;
     void drainUiCommandsLocked();
-    void sendPendingRomVoiceLocked();
     void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
     void flushMidiOutLocked(juce::MidiBuffer& outMidi);
     void sendAllTrackedNoteOffsLocked();
@@ -359,7 +358,6 @@ private:
     const MidiCcMapping::Entry* ccMasterVolume_ = nullptr;
     std::array<float, pss680::kParamCount> lastEffectiveVals_{};
     bool effectiveValsInit_ = false;
-    bool romVoiceSendPending_ = false;
     uint8_t lastRomVoice_ = 0xFFu;
     std::array<uint8_t, 32> lastRomVoiceBytes_{};
     suite::StateUndoManager undo_;
