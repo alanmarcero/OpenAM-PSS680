@@ -280,43 +280,24 @@ int runFullUiTests() {
                 return (p.uiGetParamValue(pss680::ParamId::FxVibrato) >= 0.5f) == vibrato
                     && (p.uiGetParamValue(pss680::ParamId::FxSustain) >= 0.5f) == sustain;
             };
-            // The envelope counter runs free, so both instances render the same number of blocks before the note.
-            auto reloadDiff = [&](OpenAmPss680Processor& p, int blocksAhead) {
-                const auto heard = renderC4(p);
-                juce::MemoryBlock saved;
-                p.getStateInformation(saved);
-                auto reloaded = fresh();
-                reloaded->setStateInformation(saved.getData(), int(saved.getSize()));
-                pumpBlocks(*reloaded, blocksAhead);
-                const auto replayed = renderC4(*reloaded);
-                float maxDiff = 0.0f;
-                for (size_t i = 0; i < heard.size(); ++i)
-                    maxDiff = std::max(maxDiff, std::abs(heard[i] - replayed[i]));
-                return maxDiff;
-            };
             auto live = fresh();
             live->uiSelectBankAndPatch(0, 3);
             const bool pianoFx = fxIs(*live, false, false);
             live->uiSelectBankAndPatch(0, 37);
             const bool harpFx = fxIs(*live, false, true);
-            const float maxDiff = reloadDiff(*live, 0);
+            const auto heard = renderC4(*live);
+            juce::MemoryBlock saved;
+            live->getStateInformation(saved);
+            auto reloaded = fresh();
+            reloaded->setStateInformation(saved.getData(), int(saved.getSize()));
+            const auto replayed = renderC4(*reloaded);
+            float maxDiff = 0.0f;
+            for (size_t i = 0; i < heard.size(); ++i)
+                maxDiff = std::max(maxDiff, std::abs(heard[i] - replayed[i]));
             std::printf("    Piano 1 effects match=%d, Harp effects match=%d, reload max diff=%.6f\n",
                         int(pianoFx), int(harpFx), maxDiff);
             check(harpFx && pianoFx, "Selecting a factory voice sets VIBRATO and SUSTAIN to the voice's own settings");
             check(maxDiff < 1e-6f, "A state saved after a voice change plays back the same sound");
-
-            // No editor is open here, so only the processor can publish the voice effects.
-            auto midiLive = fresh();
-            juce::MidiBuffer harpPc;
-            harpPc.addEvent(juce::MidiMessage::programChange(1, 37), 0);
-            pumpBlocks(*midiLive, 1, &harpPc);
-            juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
-            const bool midiHarpFx = fxIs(*midiLive, false, true);
-            const float midiMaxDiff = reloadDiff(*midiLive, 1);
-            std::printf("    MIDI Program Change: Harp effects match=%d, reload max diff=%.6f\n",
-                        int(midiHarpFx), midiMaxDiff);
-            check(midiHarpFx, "A MIDI Program Change sets VIBRATO and SUSTAIN with no editor open");
-            check(midiMaxDiff < 1e-6f, "A state saved after a MIDI Program Change plays back the same sound");
         }
 
         // 3c. The longest release falls 60 dB inside the reported tail

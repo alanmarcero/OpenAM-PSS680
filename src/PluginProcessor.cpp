@@ -168,11 +168,9 @@ OpenAmPss680Processor::OpenAmPss680Processor()
     undo_.reset(lastSavedBlock_);
     rebuildPatchManagerBanks();
     lastSession_.initialize();
-    startTimerHz(30);
 }
 
 OpenAmPss680Processor::~OpenAmPss680Processor() {
-    stopTimer();
     lastSession_.shutdown();
     for (int i = 0; i < pss680::kParamCount; ++i)
         apvts_.removeParameterListener(pss680::kParamSpecs[static_cast<size_t>(i)].apvtsId, this);
@@ -1956,11 +1954,6 @@ void OpenAmPss680Processor::uiSetStatusHint(const char* text) {
         setStatusTextLocked(text);
         publishSnapshotLocked();
     }
-}
-
-// MIDI voice changes set a flag on the audio thread. Publish them here, also when no editor is open.
-void OpenAmPss680Processor::timerCallback() {
-    syncPendingUiStateOnMessageThread();
 }
 
 void OpenAmPss680Processor::syncPendingUiStateOnMessageThread() {
