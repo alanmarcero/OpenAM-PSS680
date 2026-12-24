@@ -1319,6 +1319,15 @@ int runFullUiTests() {
                 check(maxChange == 0.0f && loudPeak <= std::pow(10.0f, lim.ceilingDb() * 0.05f),
                       "SoftClip passes -6 dBFS unchanged and holds +6 dBFS under the ceiling");
             }
+
+            // 11h. Validators must not write the last-session file
+            {
+                const char* validators[] = { "auval", "auvaltool", "pluginval", "vst3plugintesthost" };
+                check(std::all_of(std::begin(validators), std::end(validators), [](const char* exe) {
+                          return suite::LastSessionState::isPluginHelperProcessName(exe);
+                      }),
+                      "LastSessionState stays off inside auval, auvaltool, pluginval and vst3plugintesthost");
+            }
         }
 
         // 12. PopupMenu open + editor teardown safety (dismissAllActiveMenus() == false afterward)
