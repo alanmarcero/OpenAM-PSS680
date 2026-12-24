@@ -460,6 +460,48 @@ int runFullUiTests() {
                 check(bankKept && voiceBefore == voiceAfter && selectionKept,
                       "A restore keeps the User Banks and the voice selection");
             }
+
+            // 3f. After OP1 MUL automation in ROM mode, a new note plays at its earlier level
+            auto automatedLevels = [&](int block, int waitBlocks) {
+                auto p = romProc();
+                p->setCurrentProgram(0);
+                pumpBlocks(*p, 235);
+                auto* mul = p->apvts().getParameter("op1_mul");
+                juce::Random rng(99);
+                // Renders a 0.5 s C3 in the given block size and returns its RMS in dB.
+                auto heldNote = [&](bool automate) {
+                    juce::AudioBuffer<float> buf(2, block);
+                    double sum = 0.0;
+                    for (int i = 0; i < 24000 / block; ++i) {
+                        if (automate)
+                            mul->setValueNotifyingHost(rng.nextFloat());
+                        juce::MidiBuffer m;
+                        if (i == 0)
+                            m.addEvent(juce::MidiMessage::noteOn(1, 48, uint8_t(100)), 0);
+                        if (i == 23040 / block)
+                            m.addEvent(juce::MidiMessage::noteOff(1, 48), 0);
+                        buf.clear();
+                        p->processBlock(buf, m);
+                        for (int j = 0; j < block; ++j)
+                            sum += double(buf.getSample(0, j)) * double(buf.getSample(0, j));
+                    }
+                    return 10.0 * std::log10(sum / 24000.0 + 1e-30);
+                };
+                const float def = mul->getValue();
+                const double base = heldNote(false);
+                heldNote(true);
+                mul->setValueNotifyingHost(def);
+                pumpBlocks(*p, waitBlocks);
+                const double after = heldNote(false);
+                std::printf("    OP1 MUL automation in %d-sample blocks: note before %.2f dB, %d blocks after %.2f dB\n", block,
+                            base, waitBlocks, after);
+                return std::abs(after - base);
+            };
+            if (plain >= 0) {
+                const double fine = automatedLevels(16, 28);
+                const double coarse = automatedLevels(512, 5);
+                check(fine < 1.5 && coarse < 1.5, "After OP1 MUL automation in ROM mode, a new note plays at its earlier level");
+            }
         }
 
         // 4. try_to_lock miss MUST clear midiMessages
