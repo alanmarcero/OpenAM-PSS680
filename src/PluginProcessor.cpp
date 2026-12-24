@@ -339,6 +339,23 @@ void OpenAmPss680Processor::syncApvtsFromVoicePatch(const pss680::VoicePatch& pa
     syncingParams_.store(false, std::memory_order_release);
 }
 
+// A bank-0 voice sets VIBRATO and SUSTAIN in the engine. Copy them to the parameters without a gesture.
+// The next sync is a full resync, so it does not press the effect buttons in ROM mode.
+void OpenAmPss680Processor::publishVoiceEffects() {
+    syncingParams_.store(true, std::memory_order_release);
+    float vibrato = 0.0f;
+    float sustain = 0.0f;
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        vibrato = standaloneFm_.getParam(pss680::ParamId::FxVibrato);
+        sustain = standaloneFm_.getParam(pss680::ParamId::FxSustain);
+        effectiveValsInit_ = false;
+    }
+    setParamSynced(apvts_, "fx_vibrato", vibrato);
+    setParamSynced(apvts_, "fx_sustain", sustain);
+    syncingParams_.store(false, std::memory_order_release);
+}
+
 void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
     if (syncingParams_.load(std::memory_order_acquire))
         return;
@@ -1477,6 +1494,8 @@ void OpenAmPss680Processor::uiSelectBankAndPatch(int bankIdx, int patchIdx) {
         setPatchDisplayNameLocked(entry.name.c_str());
         publishSnapshotLocked();
     }
+    if (bi == 0)
+        publishVoiceEffects();
 
     patchDirty_.store(false, std::memory_order_relaxed);
     lastSession_.markDirty();
@@ -1934,6 +1953,7 @@ void OpenAmPss680Processor::uiSetStatusHint(const char* text) {
 void OpenAmPss680Processor::syncPendingUiStateOnMessageThread() {
     if (!pendingApvtsSync_.exchange(false, std::memory_order_acq_rel))
         return;
+    publishVoiceEffects();
     pss680::VoicePatch vp;
     int bankIdx = 0;
     int prog = 0;

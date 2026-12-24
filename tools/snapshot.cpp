@@ -255,6 +255,51 @@ int runFullUiTests() {
         check(std::abs(proc2.apvts().getRawParameterValue("master_volume")->load() - 0.65f) < 0.02f,
               "v1 legacy <PSS680_STATE> blob restores cleanly");
 
+        // 3b. A factory voice sets VIBRATO and SUSTAIN, so a reloaded state sounds the same
+        {
+            auto fresh = [&] {
+                auto p = std::make_unique<OpenAmPss680Processor>();
+                p->setStorageRootForTest(tempRoot);
+                p->setPlayConfigDetails(0, 2, 48000.0, 512);
+                p->prepareToPlay(48000.0, 512);
+                pumpBlocks(*p, 1);
+                return p;
+            };
+            auto renderC4 = [](OpenAmPss680Processor& p) {
+                std::vector<float> cap;
+                juce::MidiBuffer on;
+                on.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+                juce::MidiBuffer off;
+                off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+                pumpBlocks(p, 1);
+                pumpBlocks(p, 47, &on, &cap);
+                pumpBlocks(p, 47, &off, &cap);
+                return cap;
+            };
+            auto fxIs = [](OpenAmPss680Processor& p, bool vibrato, bool sustain) {
+                return (p.uiGetParamValue(pss680::ParamId::FxVibrato) >= 0.5f) == vibrato
+                    && (p.uiGetParamValue(pss680::ParamId::FxSustain) >= 0.5f) == sustain;
+            };
+            auto live = fresh();
+            live->uiSelectBankAndPatch(0, 3);
+            const bool pianoFx = fxIs(*live, false, false);
+            live->uiSelectBankAndPatch(0, 37);
+            const bool harpFx = fxIs(*live, false, true);
+            const auto heard = renderC4(*live);
+            juce::MemoryBlock saved;
+            live->getStateInformation(saved);
+            auto reloaded = fresh();
+            reloaded->setStateInformation(saved.getData(), int(saved.getSize()));
+            const auto replayed = renderC4(*reloaded);
+            float maxDiff = 0.0f;
+            for (size_t i = 0; i < heard.size(); ++i)
+                maxDiff = std::max(maxDiff, std::abs(heard[i] - replayed[i]));
+            std::printf("    Piano 1 effects match=%d, Harp effects match=%d, reload max diff=%.6f\n",
+                        int(pianoFx), int(harpFx), maxDiff);
+            check(harpFx && pianoFx, "Selecting a factory voice sets VIBRATO and SUSTAIN to the voice's own settings");
+            check(maxDiff < 1e-6f, "A state saved after a voice change plays back the same sound");
+        }
+
         // 4. try_to_lock miss MUST clear midiMessages
         {
             juce::AudioBuffer<float> b(2, 128);
