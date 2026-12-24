@@ -1296,6 +1296,29 @@ int runFullUiTests() {
                     check(hwFinite, "HW ROM mode renders oversized 8192-sample 1-ch mono buffer with enabled aux bus safely");
                 }
             }
+
+            // 11g. SoftClip passes a -6 dBFS sine unchanged and holds a +6 dBFS sine under the ceiling
+            {
+                suite::SafetyLimiter lim;
+                lim.prepare(48000.0);
+                lim.setMode(suite::SafetyLimiter::Mode::SoftClip);
+                std::vector<float> quiet(4800), loud(4800);
+                for (size_t i = 0; i < quiet.size(); ++i) {
+                    quiet[i] = 0.5f * float(std::sin(2.0 * juce::MathConstants<double>::pi * 1000.0 * double(i) / 48000.0));
+                    loud[i] = 4.0f * quiet[i];
+                }
+                const std::vector<float> quietIn = quiet;
+                lim.process(quiet.data(), quiet.data(), int(quiet.size()));
+                lim.process(loud.data(), loud.data(), int(loud.size()));
+                float maxChange = 0.0f, loudPeak = 0.0f;
+                for (size_t i = 0; i < quiet.size(); ++i) {
+                    maxChange = std::max(maxChange, std::abs(quiet[i] - quietIn[i]));
+                    loudPeak = std::max(loudPeak, std::abs(loud[i]));
+                }
+                std::printf("    SoftClip: -6 dBFS max change=%.6f, +6 dBFS peak=%.4f\n", maxChange, loudPeak);
+                check(maxChange == 0.0f && loudPeak <= std::pow(10.0f, lim.ceilingDb() * 0.05f),
+                      "SoftClip passes -6 dBFS unchanged and holds +6 dBFS under the ceiling");
+            }
         }
 
         // 12. PopupMenu open + editor teardown safety (dismissAllActiveMenus() == false afterward)
