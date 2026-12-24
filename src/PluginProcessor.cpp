@@ -882,11 +882,13 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 if (board_.isLoaded()) board_.pressAccompMode(c.i1);
                 break;
             case UiCmd::Type::OrchMute:
-                standaloneFm_.toggleOrchMute(c.i1);
+                if (!c.standaloneApplied)
+                    standaloneFm_.toggleOrchMute(c.i1);
                 if (board_.isLoaded()) board_.pressOrchMute(c.i1);
                 break;
             case UiCmd::Type::SynthBtn:
-                standaloneFm_.pressSynthButton(c.i1);
+                if (!c.standaloneApplied)
+                    standaloneFm_.pressSynthButton(c.i1);
                 if (board_.isLoaded()) board_.pressSynthButton(c.i1);
                 break;
             case UiCmd::Type::FuncBtn:
@@ -896,7 +898,8 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 if (board_.isLoaded()) board_.pressFuncButton(c.i1);
                 break;
             case UiCmd::Type::ValueStep:
-                standaloneFm_.stepValue(c.i1);
+                if (!c.standaloneApplied)
+                    standaloneFm_.stepValue(c.i1);
                 if (board_.isLoaded()) board_.pressValueStep(c.i1);
                 break;
             case UiCmd::Type::PitchBend:
@@ -1909,18 +1912,22 @@ void OpenAmPss680Processor::uiPressAccompMode(int mode0to2) {
     }
 }
 void OpenAmPss680Processor::uiPressOrchMute(int orch0to3) {
-    UiCmd c; c.type = UiCmd::Type::OrchMute; c.i1 = orch0to3; enqueueCmd(c);
+    UiCmd c; c.type = UiCmd::Type::OrchMute; c.i1 = orch0to3;
     if (std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock); lock.owns_lock()) {
         standaloneFm_.toggleOrchMute(orch0to3);
+        c.standaloneApplied = true;
         publishSnapshotLocked();
     }
+    enqueueCmd(c);
 }
 void OpenAmPss680Processor::uiPressSynthButton(int hwBtn0to5) {
-    UiCmd c; c.type = UiCmd::Type::SynthBtn; c.i1 = hwBtn0to5; enqueueCmd(c);
+    UiCmd c; c.type = UiCmd::Type::SynthBtn; c.i1 = hwBtn0to5;
     if (std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock); lock.owns_lock()) {
         standaloneFm_.pressSynthButton(hwBtn0to5);
+        c.standaloneApplied = true;
         publishSnapshotLocked();
     }
+    enqueueCmd(c);
 }
 void OpenAmPss680Processor::uiPressFuncButton(int func0to6) {
     if (func0to6 == 5)
@@ -1932,12 +1939,14 @@ void OpenAmPss680Processor::uiPressFuncButton(int func0to6) {
     }
 }
 void OpenAmPss680Processor::uiPressValueStep(int delta) {
-    UiCmd c; c.type = UiCmd::Type::ValueStep; c.i1 = delta; enqueueCmd(c);
+    UiCmd c; c.type = UiCmd::Type::ValueStep; c.i1 = delta;
     if (std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock); lock.owns_lock()) {
         standaloneFm_.stepValue(delta);
+        c.standaloneApplied = true;
         syncApvtsFromVoicePatch(standaloneFm_.activePatch(), false);
         publishSnapshotLocked();
     }
+    enqueueCmd(c);
     patchDirty_.store(true, std::memory_order_relaxed);
     pushUndoPoint("step");
 }

@@ -231,6 +231,7 @@ private:
         int i1 = 0;
         int i2 = 0;
         float f1 = 0.0f;
+        bool standaloneApplied = false;
     };
 
     struct UiSnapshotPod {
