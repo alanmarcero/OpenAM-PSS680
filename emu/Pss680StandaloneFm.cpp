@@ -802,9 +802,9 @@ void Pss680StandaloneFmEngine::stepValue(int delta) {
         case 7: setParam(ParamId::Op1Tl,  float(readPatchParam(patch_, ParamId::Op1Tl) + d)); return;
         case 8: setParam(ParamId::Op2Tl,  float(readPatchParam(patch_, ParamId::Op2Tl) + d)); return;
         case 9: currentTempo_ = std::clamp(currentTempo_ + d, 10, 240); return;
-        case 10: melodyVol_ = std::clamp(melodyVol_ + d, 1, 9); return;
-        case 11: transpose_ = std::clamp(transpose_ + d, -12, 12); return;
-        case 12: tuning_ = std::clamp(tuning_ + d, -16, 16); return;
+        case 10: transpose_ = std::clamp(transpose_ + d, -12, 12); return;
+        case 11: tuning_ = std::clamp(tuning_ + d, -16, 16); return;
+        case 12: melodyVol_ = std::clamp(melodyVol_ + d, 1, 9); return;
         default: currentTempo_ = std::clamp(currentTempo_ + d, 10, 240); return;
     }
 }
@@ -844,9 +844,9 @@ void Pss680StandaloneFmEngine::updateDisplayStrings(Pss680Board::PanelState& st)
         case 6: std::snprintf(rbuf, sizeof(rbuf), "6%02d", readPatchParam(patch_, ParamId::Feedback)); break;
         case 7: std::snprintf(rbuf, sizeof(rbuf), "7%02d", readPatchParam(patch_, ParamId::Op1Tl)); break;
         case 8: std::snprintf(rbuf, sizeof(rbuf), "8%02d", readPatchParam(patch_, ParamId::Op2Tl)); break;
-        case 10: std::snprintf(rbuf, sizeof(rbuf), "b %d", melodyVol_); break;
-        case 11: std::snprintf(rbuf, sizeof(rbuf), "9%02d", std::abs(transpose_)); break;
-        case 12: std::snprintf(rbuf, sizeof(rbuf), "a%02d", std::abs(tuning_)); break;
+        case 10: std::snprintf(rbuf, sizeof(rbuf), "9%02d", std::abs(transpose_)); break;
+        case 11: std::snprintf(rbuf, sizeof(rbuf), "a%02d", std::abs(tuning_)); break;
+        case 12: std::snprintf(rbuf, sizeof(rbuf), "b %d", melodyVol_); break;
         case 13: std::snprintf(rbuf, sizeof(rbuf), "c00"); break;
         case 14: std::snprintf(rbuf, sizeof(rbuf), "d--"); break;
         case 15: std::snprintf(rbuf, sizeof(rbuf), "E 1"); break;

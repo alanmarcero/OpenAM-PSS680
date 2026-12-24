@@ -511,6 +511,32 @@ int runFullUiTests() {
                 std::printf("    firmware voice after the notes: %d and %d\n", fineVoice, firmwareVoice);
                 check(voiceFine < 1.5 && voiceCoarse < 1.5 && fineVoice == 0 && firmwareVoice == 0,
                       "After Voice automation in ROM mode, a new note plays the final voice at its earlier level");
+
+                // 3h. The buttons under TEMPO select [9] TRANSPOSE, [a] TUNING and [b] MELODY VOL., top to bottom.
+                auto paramSymbols = [&](OpenAmPss680Processor& p) {
+                    std::unique_ptr<OpenAmPss680Editor> ed(static_cast<OpenAmPss680Editor*>(p.createEditor()));
+                    std::array<juce::Rectangle<float>, 3> rects{ ed->panel().funcButtonRect(1), ed->panel().funcButtonRect(2),
+                                                                 ed->panel().funcButtonRect(3) };
+                    std::sort(rects.begin(), rects.end(), [](const auto& x, const auto& y) { return x.getY() < y.getY(); });
+                    std::string symbols;
+                    for (const auto& r : rects) {
+                        const auto pt = ed->panel().fromLogical(r.getCentre());
+                        ed->panel().mouseDown(makeMouseEvent(ed->panel(), pt));
+                        ed->panel().mouseUp(makeMouseEvent(ed->panel(), pt));
+                        runEditor(p, 6);
+                        symbols += p.getUiSnapshot().panel.rightDisplay.substr(0, 1);
+                    }
+                    return symbols;
+                };
+                OpenAmPss680Processor fmOnly;
+                fmOnly.setStorageRootForTest(tempRoot);
+                fmOnly.setPlayConfigDetails(0, 2, 48000.0, 512);
+                fmOnly.prepareToPlay(48000.0, 512);
+                const auto romSymbols = paramSymbols(*romProc());
+                const auto fmSymbols = paramSymbols(fmOnly);
+                std::printf("    PARAMETER CHANGE symbols, top to bottom: ROM %s, no ROM %s\n", romSymbols.c_str(), fmSymbols.c_str());
+                check(romSymbols == "9ab" && fmSymbols == "9ab",
+                      "Each PARAMETER CHANGE button calls up the parameter printed on it");
             }
         }
 

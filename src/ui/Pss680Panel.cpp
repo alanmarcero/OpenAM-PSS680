@@ -317,11 +317,10 @@ void Pss680Panel::rebuildLayout() {
     }
 
     // PARAMETER CHANGE + DEMO + MIDI (x = 1106..1228): All 7 R7 B0..6 func buttons incl. [d] -> func 5!
-    // Col 1 (PARAMETER CHANGE): TEMPO(0), [9] TRANSPOSE(2), [a] TUNING(3), [b] MELODY VOL.(1)
     funcBtnRects_[0] = { 1112.0f, 224.0f, 44.0f, 18.0f }; // TEMPO
-    funcBtnRects_[2] = { 1112.0f, 264.0f, 44.0f, 18.0f }; // [9] TRANSPOSE
-    funcBtnRects_[3] = { 1112.0f, 292.0f, 44.0f, 18.0f }; // [a] TUNING
-    funcBtnRects_[1] = { 1112.0f, 320.0f, 44.0f, 18.0f }; // [b] MELODY VOL.
+    funcBtnRects_[1] = { 1112.0f, 264.0f, 44.0f, 18.0f }; // [9] TRANSPOSE
+    funcBtnRects_[2] = { 1112.0f, 292.0f, 44.0f, 18.0f }; // [a] TUNING
+    funcBtnRects_[3] = { 1112.0f, 320.0f, 44.0f, 18.0f }; // [b] MELODY VOL.
 
     // Col 2 (DEMO + MIDI): DEMO top (golden-yellow), then [c] MIDI MODE(4), [d] RX CH FILTER(5), [E] TX/DUMP(6)
     addBtn({ 1172.0f, 222.0f, 46.0f, 20.0f }, "demo_btn", [this] { proc_.uiPressDemo(); });
@@ -1038,8 +1037,8 @@ void Pss680Panel::paintUpperDeckDynamic(juce::Graphics& g, const OpenAmPss680Pro
     }
 
     // 8. PARAMETER CHANGE + Golden-Yellow DEMO + MIDI ([c], [d], [E])
-    static constexpr const char* kFuncLbls[7] = { "TEMPO", "MEL VOL", "TRANSP", "TUNING", "MIDI MD", "RX FILT", "TX/DUMP" };
-    static constexpr const char* kFuncIdx[7]  = { "T", "b", "9", "a", "c", "d", "E" };
+    static constexpr const char* kFuncLbls[7] = { "TEMPO", "TRANSP", "TUNING", "MEL VOL", "MIDI MD", "RX FILT", "TX/DUMP" };
+    static constexpr const char* kFuncIdx[7]  = { "T", "9", "a", "b", "c", "d", "E" };
     for (int f = 0; f < 7; ++f) {
         const auto r = funcBtnRects_[size_t(f)];
         const std::string id = "func_" + std::to_string(f);

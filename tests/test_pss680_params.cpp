@@ -48,8 +48,8 @@ int main() {
           "Synth visual [6] FB->4, [7] MOD->5, [8] TOTAL->3");
     check(std::strstr(funcParamName(5), "RECEIVE") != nullptr,
           "Func button 5 maps to [d] RECEIVE CH. FILTER");
-    check(std::strstr(funcParamName(1), "MELODY VOL") != nullptr,
-          "Func button 1 maps to [b] MELODY VOL. (not RHY VOL)");
+    check(std::strstr(funcParamName(1), "TRANSPOSE") != nullptr && std::strstr(funcParamName(3), "MELODY VOL") != nullptr,
+          "Func buttons 1 and 3 map to [9] TRANSPOSE and [b] MELODY VOL., as the firmware shows");
 
     // 3. Signed DT1 (-7..+7) round-trip + undocumented hardware bit preservation
     {

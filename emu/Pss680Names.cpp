@@ -110,9 +110,9 @@ constexpr std::array<const char*, 9> kSynthParamNames = {
 
 constexpr std::array<const char*, 7> kFuncParamNames = {
     "TEMPO (10-220)",
-    "MELODY VOL. [b] (1-9)",
     "TRANSPOSE [9] (-12..+12)",
     "TUNING [a] (-16..+16)",
+    "MELODY VOL. [b] (1-9)",
     "MIDI MODE [c] (00/99)",
     "RECEIVE CH. FILTER [d]",
     "TRANSMIT CH. / BULK DUMP [E]",
