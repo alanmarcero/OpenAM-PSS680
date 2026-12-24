@@ -91,7 +91,9 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 3.0; }
+    // OP2 Release Rate 0 is EG rate 2: 640 steps of 4096 EG clocks at 19,097 Hz fall 60 dB in 137.3 s.
+    // The EG reverb tail is never slower, and the stereo chorus has no feedback.
+    double getTailLengthSeconds() const override { return 138.0; }
 
     int getNumPrograms() override { return 100; }
     int getCurrentProgram() override { return currentProgram_.load(std::memory_order_relaxed); }
