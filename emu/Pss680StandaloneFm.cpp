@@ -141,6 +141,7 @@ void Pss680StandaloneFmEngine::reset() {
     slots_.fill(VoiceSlot{});
     drumVoices_.fill(SynthDrumVoice{});
     fmPhaseAccum_ = 0.0;
+    controlLeft_ = 0;
     std::memset(fmHist_, 0, sizeof(fmHist_));
     recon1_.reset();
     recon2_.reset();
@@ -644,8 +645,7 @@ void Pss680StandaloneFmEngine::renderAudioMulti(float* mainL, float* mainR,
     if (numSamples <= 0)
         return;
 
-    updateActiveVoicesControlRate(double(numSamples) / hostSampleRate_);
-
+    constexpr int kControlBlock = 32;
     const double fmStep = Ym3420Opu::kSampleRate / hostSampleRate_;
     float blockPeakL = 0.0f;
     float blockPeakR = 0.0f;
@@ -657,6 +657,12 @@ void Pss680StandaloneFmEngine::renderAudioMulti(float* mainL, float* mainR,
         return y;
     };
     for (int i = 0; i < numSamples; ++i) {
+        // Keep the control grid across calls so the host block size cannot change the output.
+        if (controlLeft_ == 0) {
+            updateActiveVoicesControlRate(double(kControlBlock) / hostSampleRate_);
+            controlLeft_ = kControlBlock;
+        }
+        --controlLeft_;
         fmPhaseAccum_ += fmStep;
         while (fmPhaseAccum_ >= 1.0) {
             fmPhaseAccum_ -= 1.0;
