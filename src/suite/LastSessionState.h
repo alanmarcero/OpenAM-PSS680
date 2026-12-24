@@ -246,11 +246,14 @@ private:
         return "OpenAMSuite_Session_" + juce::String::toHexString(static_cast<juce::int64>(h));
     }
 
+    // Keep in sync with the Options in LowLatencyStandaloneApp.cpp.
     juce::File standaloneSettingsFile() const
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile(pluginFolderName_)
-            .getChildFile(pluginFolderName_ + ".settings");
+        juce::PropertiesFile::Options options;
+        options.applicationName = pluginFolderName_;
+        options.filenameSuffix = ".settings";
+        options.osxLibrarySubFolder = "Application Support";
+        return options.getDefaultFile();
     }
 
     void attachListeners()
