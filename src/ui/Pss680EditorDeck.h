@@ -70,6 +70,8 @@ private:
     int hitTestSlot(juce::Point<float> logicalPt) const;
     float normalizedValue(pss680::ParamId id) const noexcept;
     void setNormalizedValue(pss680::ParamId id, float norm01);
+    void setParamAndRefreshHover(pss680::ParamId id, float plain);
+    void publishHover();
     void drawCardFrame(juce::Graphics& g, juce::Rectangle<float> r, const juce::String& title,
                        juce::Colour accent) const;
     void drawAdsdrCurve(juce::Graphics& g, juce::Rectangle<float> r, bool isOp2, juce::Colour accent) const;
