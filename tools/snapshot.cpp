@@ -554,6 +554,37 @@ int runFullUiTests() {
                 const bool breakLedOff = !breakProc->getUiSnapshot().panel.synchroLed;
                 std::printf("    SYNCHRO START then C1: rhythm %d; SYNCHRO BREAK LED off: %d\n", int(synchroStarts), int(breakLedOff));
                 check(synchroStarts && breakLedOff, "SYNCHRO START/ENDING and SYNCHRO BREAK drive their own firmware switches");
+
+                // 3j. With no ROM, TRANSPOSE and TUNING light the firmware segments.
+                auto signedSegments = [&](OpenAmPss680Processor& p) {
+                    std::string segs;
+                    for (const auto& [func, steps] : { std::pair{ 1, std::vector<int>{ 0, 1, -2, -11 } },
+                                                       std::pair{ 2, std::vector<int>{ 0, -16 } } }) {
+                        p.uiPressFuncButton(func);
+                        pumpBlocks(p, 12);
+                        for (int d : steps) {
+                            for (int i = 0; i < std::abs(d); ++i) {
+                                p.uiPressValueStep(d > 0 ? 1 : -1);
+                                pumpBlocks(p, 12);
+                            }
+                            const auto regs = p.getUiSnapshot().panel.dispRegs;
+                            char hex[8];
+                            std::snprintf(hex, sizeof(hex), "%02X%02X%02X", regs[6] & 0x7F, regs[5] & 0x7F, regs[4] & 0x7F);
+                            segs += std::string(hex) + " ";
+                        }
+                    }
+                    return segs;
+                };
+                auto signedRom = romProc();
+                pumpBlocks(*signedRom, 235);
+                OpenAmPss680Processor signedFm;
+                signedFm.setStorageRootForTest(tempRoot);
+                signedFm.setPlayConfigDetails(0, 2, 48000.0, 512);
+                signedFm.prepareToPlay(48000.0, 512);
+                const auto romSegments = signedSegments(*signedRom);
+                const auto fmSegments = signedSegments(signedFm);
+                std::printf("    TRANSPOSE 0, 1, -1, -12 and TUNING 0, -16 segments:\n      ROM    %s\n      no ROM %s\n", romSegments.c_str(), fmSegments.c_str());
+                check(romSegments == fmSegments, "With no ROM, TRANSPOSE and TUNING show signed values as the firmware does");
             }
         }
 
