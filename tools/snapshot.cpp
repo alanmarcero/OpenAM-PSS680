@@ -319,6 +319,37 @@ int runFullUiTests() {
             check(midiMaxDiff < 1e-6f, "A state saved after a MIDI Program Change plays back the same sound");
         }
 
+        // 3c. The longest release falls 60 dB inside the reported tail
+        {
+            auto p = std::make_unique<OpenAmPss680Processor>();
+            p->setStorageRootForTest(tempRoot);
+            p->setPlayConfigDetails(0, 2, 48000.0, 512);
+            p->prepareToPlay(48000.0, 512);
+            p->uiSetParamValue(pss680::ParamId::Op2Ar, 63.0f);
+            p->uiSetParamValue(pss680::ParamId::Op2D1l, 0.0f);
+            p->uiSetParamValue(pss680::ParamId::Op2D2r, 0.0f);
+            p->uiSetParamValue(pss680::ParamId::Op2Rr, 0.0f);
+            p->uiSetParamValue(pss680::ParamId::Op2Rks, 0.0f);
+            p->uiSetParamValue(pss680::ParamId::FxSustain, 0.0f);
+            pumpBlocks(*p, 2);
+            juce::MidiBuffer on;
+            on.addEvent(juce::MidiMessage::noteOn(1, 24, uint8_t(127)), 0);
+            const float held = pumpBlocks(*p, 94, &on);
+            juce::MidiBuffer off;
+            off.addEvent(juce::MidiMessage::noteOff(1, 24), 0);
+            pumpBlocks(*p, 1, &off);
+            const double tail = p->getTailLengthSeconds();
+            const int tailBlocks = int(tail * 48000.0 / 512.0);
+            int lastLoud = 0;
+            for (int b = 1; b <= tailBlocks + tailBlocks / 4; ++b)
+                if (pumpBlocks(*p, 1) > held * 0.001f)
+                    lastLoud = b;
+            const double lastLoudSec = lastLoud * 512.0 / 48000.0;
+            std::printf("    OP2 RR 0: held peak=%.4f, last block above -60 dB at %.1f s, tail=%.0f s\n",
+                        held, lastLoudSec, tail);
+            check(lastLoudSec > 60.0 && lastLoudSec <= tail, "The longest release falls 60 dB inside the reported tail");
+        }
+
         // 4. try_to_lock miss MUST clear midiMessages
         {
             juce::AudioBuffer<float> b(2, 128);
