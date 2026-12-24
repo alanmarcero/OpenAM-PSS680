@@ -103,8 +103,6 @@ public:
     void setMixLevels(float fm, float drum) { fmLevel_ = fm; drumLevel_ = drum; }
     void sendMidiByte(uint8_t byte);
     void sendMidiMessage(const uint8_t* data, size_t len);
-    // True when the firmware has read all MIDI input and no panel or key press is in progress.
-    bool isInputIdle() const { return midiRxHead_ == midiRxTail_ && !uartRxReady_ && activePulseCount_ == 0; }
     bool popMidiOutByte(uint8_t& outByte);
 
     void setKeyMatrixBit(int row, int bit, bool pressed);
