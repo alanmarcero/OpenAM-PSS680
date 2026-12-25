@@ -134,7 +134,7 @@ void Pss680EditorDeck::rebuildSlots() {
         addKnob(pss680::ParamId::LfoFreq,        x0 + 0.0f * step, r2, ks, pal::kSilkBlue);
         addKnob(pss680::ParamId::LfoPmd,         x0 + 1.0f * step, r2, ks, pal::kSilkBlue);
         addKnob(pss680::ParamId::LfoAmd,         x0 + 2.0f * step, r2, ks, pal::kSilkBlue);
-        addKnob(pss680::ParamId::PitchBendRange, x0 + 3.0f * step, r2, ks, pal::kSilkBlue);
+        addKnob(pss680::ParamId::PitchBendRange, x0 + 3.0f * step, r2, ks, pal::kSilkBlue, true);
     }
 
     // Bottom Center: 6 Hardware Effects + Mixer (6 FX toggles + Analog LPF + 4 Knobs)

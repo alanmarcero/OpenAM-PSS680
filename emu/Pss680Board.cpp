@@ -119,8 +119,10 @@ void Pss680Board::prepare(double hostSampleRate) {
 
 void Pss680Board::reset(bool clearNvram) {
     internalRam_.fill(0);
-    if (clearNvram)
+    if (clearNvram) {
         sram_.fill(0);
+        pitchBendRange_ = 1;
+    }
     romBank_ = 2;
     reg0300_ = 0;
     portDirA_ = 0;
@@ -256,7 +258,7 @@ uint8_t Pss680Board::busRead(uint16_t addr) {
     }
     if (addr >= 0x1800u && addr < 0x1820u) {
         if (addr == 0x1810u)
-            return pitchBendAdc_;
+            return (pitchBendRange_ == 0) ? 0x40u : pitchBendAdc_;
         if (addr == 0x1811u)
             return batteryStatus_;
         return 0x00;
@@ -825,6 +827,29 @@ uint8_t Pss680Board::encode7Seg(char ch) {
         case 'h': return 0x74;
         case 'L': return 0x38;
         default:  return 0x00;
+    }
+}
+
+void Pss680Board::setPitchBendRange(int semitones) {
+    const int clamped = std::clamp(semitones, -12, 12);
+    pitchBendRange_ = static_cast<int8_t>(clamped);
+    // Firmware $41D5 executes DEC A on |range|; never store 0x00 in $259B..$25AB.
+    const uint8_t raw = static_cast<uint8_t>(static_cast<int8_t>(clamped == 0 ? 1 : clamped));
+    sram_[0x259Bu - 0x2000u] = raw;
+    sram_[0x25AAu - 0x2000u] = raw;
+    sram_[0x25ABu - 0x2000u] = raw;
+    if (!romsLoaded_)
+        return;
+    if (clamped == 0 && sram_[0x3F80u - 0x2000u] == 0 && sram_[0x2516u - 0x2000u] != 0x40u) {
+        sram_[0x24BEu - 0x2000u] = 0x40u;
+        sram_[0x24BDu - 0x2000u] = 0x01u;
+        return;
+    }
+    if (pitchBendAdc_ != 0x40u || sram_[0x2516u - 0x2000u] != 0x40u) {
+        sram_[0x24BEu - 0x2000u] = sram_[0x2516u - 0x2000u];
+        sram_[0x24BDu - 0x2000u] = 0x01u;
+        if (pitchBendAdc_ != 0x40u)
+            sram_[0x24B4u - 0x2000u] = 0xFFu;
     }
 }
 

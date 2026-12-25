@@ -214,9 +214,16 @@ void Pss680StandaloneFmEngine::setParam(ParamId id, float value) {
             lfoWave_ = std::clamp(int(std::lround(value)), 0, 3);
             writeGlobalLfoRegs();
             return;
-        case ParamId::PitchBendRange:
-            pitchBendRange_ = std::clamp(int(std::lround(value)), 1, 12);
+        case ParamId::PitchBendRange: {
+            pitchBendRange_ = std::clamp(int(std::lround(value)), -12, 12);
+            size_t si = 0;
+            while (si < slots_.size()) {
+                if (slots_[si].active)
+                    writeVoicePitch(static_cast<int>(si), slots_[si].currentNote);
+                ++si;
+            }
             return;
+        }
         case ParamId::FxVibrato:
             fxVibrato_ = (value >= 0.5f);
             writeGlobalLfoRegs();
