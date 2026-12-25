@@ -211,6 +211,16 @@ int main() {
         std::printf("  Standalone Pitch Bend (+2 ST): %.2f Hz -> %.2f Hz\n", hzBase, hzBent);
         check(hzBent > hzBase * 1.10, "Standalone Pitch Bend shifts live voice pitch cleanly");
 
+        eng.setParam(ParamId::PitchBendRange, -2.0f);
+        eng.renderAudioMulti(bentL.data(), bentR.data(), nullptr, nullptr, nullptr, nullptr, 8192);
+        const double hzNegBent = measureFreqHz(bentL, 48000.0);
+        eng.setParam(ParamId::PitchBendRange, 0.0f);
+        eng.renderAudioMulti(bentL.data(), bentR.data(), nullptr, nullptr, nullptr, nullptr, 8192);
+        const double hzZeroBent = measureFreqHz(bentL, 48000.0);
+        std::printf("  Standalone Pitch Bend (-2 ST / 0 ST): %.2f Hz / %.2f Hz\n", hzNegBent, hzZeroBent);
+        check(hzNegBent < hzBase * 0.92 && std::abs(hzZeroBent - hzBase) < 0.5,
+              "Negative Pitch Bend Range reverses bend polarity and 0 ST holds base pitch");
+
         // Stereo Chorus stereo decorrelation
         eng.setPitchBend(0.0f);
         eng.setParam(ParamId::FxChorus, 1.0f);

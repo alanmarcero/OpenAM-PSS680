@@ -151,7 +151,7 @@ inline constexpr std::array<ParamSpec, kParamCount> kParamSpecs = {{
     { ParamId::LfoAmd,         "lfo_amd",          "LFO Amp Depth",        "AMD",      ParamGroup::GlobalLfo, 0.0f, 127.0f, 11.0f, 1.0f, false, false, true },
     { ParamId::LfoWave,        "lfo_wave",         "LFO Waveform",         "LFO WAV",  ParamGroup::GlobalLfo, 0.0f,   3.0f,  2.0f, 1.0f, false, false, false },
     { ParamId::Vdt,            "vdt",              "Vibrato Delay Time",   "VDT",      ParamGroup::GlobalLfo, 0.0f, 127.0f,  0.0f, 1.0f, false, false, true },
-    { ParamId::PitchBendRange, "pitch_bend_range", "Pitch Bend Range (ST)","PB RNG",   ParamGroup::GlobalLfo, 1.0f,  12.0f,  1.0f, 1.0f, false, false, false },
+    { ParamId::PitchBendRange, "pitch_bend_range", "Pitch Bend Range (ST)","PB RNG",   ParamGroup::GlobalLfo, -12.0f, 12.0f, 1.0f, 1.0f, false, false, false },
 
     // Hardware Effects
     { ParamId::FxVibrato,       "fx_vibrato",       "Vibrato",          "VIBRATO",  ParamGroup::Effects, 0.0f, 1.0f, 1.0f, 1.0f, true,  false, false },
@@ -321,7 +321,8 @@ inline std::string formatParamValue(ParamId id, float val) {
         return kL[std::clamp(int(std::lround(val)), 0, 3)];
     }
     if (id == ParamId::PitchBendRange) {
-        std::snprintf(buf, sizeof(buf), "+/-%d ST", std::clamp(int(std::lround(val)), 1, 12));
+        const int r = std::clamp(int(std::lround(val)), -12, 12);
+        std::snprintf(buf, sizeof(buf), r > 0 ? "+%d ST" : "%d ST", r);
         return buf;
     }
     if (id == ParamId::DrumSet) {

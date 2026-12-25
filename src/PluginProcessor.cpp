@@ -221,7 +221,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmPss680Processor::creat
             continue;
         }
         auto fmtInt = [id = sp.id](int v, int) { return juce::String(pss680::formatParamValue(id, float(v))); };
-        auto attrs = juce::AudioParameterIntAttributes().withStringFromValueFunction(fmtInt);
+        auto parseInt = [lo = int(std::lround(sp.minVal)), hi = int(std::lround(sp.maxVal))](const juce::String& text) {
+            auto s = text.trim();
+            if (s.startsWith("+/-"))
+                s = s.substring(3).trim();
+            return std::clamp(s.getIntValue(), lo, hi);
+        };
+        auto attrs = juce::AudioParameterIntAttributes().withStringFromValueFunction(fmtInt).withValueFromStringFunction(parseInt);
         if (sp.id == pss680::ParamId::Voice)
             attrs = attrs.withMeta(true);
         target.addChild(std::make_unique<juce::AudioParameterInt>(
@@ -400,6 +406,8 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
         }
 
         standaloneFm_.setParam(sp.id, eff);
+        if (sp.id == pss680::ParamId::PitchBendRange)
+            board_.setPitchBendRange(int(std::lround(eff)));
         if (hw && !first) {
             const int fxIdx = fxIndexForParam(sp.id);
             if (fxIdx >= 0) {
@@ -467,6 +475,8 @@ void OpenAmPss680Processor::parameterChanged(const juce::String& parameterID, fl
     // ROM SysEx delivery runs unconditionally in drainUiCommandsLocked() so edits never drop on lock contention.
     if (std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock); lock.owns_lock()) {
         standaloneFm_.setParam(id, newValue);
+        if (id == pss680::ParamId::PitchBendRange)
+            board_.setPitchBendRange(int(std::lround(newValue)));
         pendingPatch_ = standaloneFm_.activePatch();
         publishSnapshotLocked();
     }
@@ -588,6 +598,8 @@ bool OpenAmPss680Processor::tryLoadRomsFromZip(const juce::File& zipFile) {
     board_.prepare(sampleRate_);
     midiOut_.reset();
     board_.bootUntilReady();
+    if (auto* pbRaw = apvts_.getRawParameterValue("pitch_bend_range"))
+        board_.setPitchBendRange(int(std::lround(pbRaw->load())));
     // Seed User Banks 1..5 in hardware SRAM with our curated banks.
     for (int b = 0; b < 5; ++b)
         board_.writeCustomVoiceSram(b, standaloneFm_.userBank(b).voice32());
@@ -967,6 +979,8 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
             case UiCmd::Type::ApplyParam: {
                 const auto pid = static_cast<pss680::ParamId>(c.i1);
                 standaloneFm_.setParam(pid, c.f1);
+                if (pid == pss680::ParamId::PitchBendRange)
+                    board_.setPitchBendRange(int(std::lround(c.f1)));
                 const size_t idx = static_cast<size_t>(c.i1);
                 if (idx < lastEffectiveVals_.size())
                     lastEffectiveVals_[idx] = c.f1;
@@ -1192,8 +1206,11 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             pitchBendUi_ = norm;
             pitchBendAtomic_.store(norm, std::memory_order_relaxed);
             standaloneFm_.setPitchBend(norm);
-            if (useHardwareRoms)
-                board_.sendMidiMessage(raw, size_t(rawSize));
+            if (useHardwareRoms) {
+                const bool zeroMode00 = (board_.pitchBendRange() == 0 && board_.readSram(0x3F80) == 0);
+                const uint8_t centered[3] = { raw[0], 0x00u, 0x40u };
+                board_.sendMidiMessage(zeroMode00 ? centered : raw, zeroMode00 ? 3u : size_t(rawSize));
+            }
             return;
         }
         if (msg.isController()) {
@@ -1566,7 +1583,7 @@ void OpenAmPss680Processor::uiStepPatch(int delta) {
 
 void OpenAmPss680Processor::getStateInformation(juce::MemoryBlock& destData) {
     juce::ValueTree root("OpenPSS680State");
-    root.setProperty("version", 2, nullptr);
+    root.setProperty("version", 3, nullptr);
     root.addChild(apvts_.copyState(), -1, nullptr);
 
     std::vector<uint8_t> liveEdit;
@@ -1633,15 +1650,33 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
         auto* masterVolParam = apvts_.getParameter("master_volume");
         const float prevMasterVolNorm = masterVolParam != nullptr ? masterVolParam->getValue() : 0.6f;
 
+        const int stateVersion = isLegacyV1 ? 1 : int(root.getProperty("version", 2));
+        auto clampLegacyPbRange = [stateVersion](juce::ValueTree& paramsTree) {
+            if (stateVersion >= 3 || !paramsTree.isValid())
+                return;
+            int ci = 0;
+            while (ci < paramsTree.getNumChildren()) {
+                auto ch = paramsTree.getChild(ci);
+                if (ch.hasType("PARAM") && ch.getProperty("id").toString() == "pitch_bend_range" && ch.hasProperty("value")) {
+                    const double v = std::clamp(static_cast<double>(ch.getProperty("value")), 1.0, 12.0);
+                    ch.setProperty("value", v, nullptr);
+                }
+                ++ci;
+            }
+        };
         syncingParams_.store(true, std::memory_order_relaxed);
         if (isLegacyV1) {
             juce::ValueTree cleanParams = root.createCopy();
             cleanParams.removeProperty("tc5565_nvram_b64", nullptr);
+            clampLegacyPbRange(cleanParams);
             apvts_.replaceState(cleanParams);
         }
         if (!isLegacyV1) {
-            if (auto paramsTree = root.getChildWithName(apvts_.state.getType()); paramsTree.isValid())
-                apvts_.replaceState(paramsTree.createCopy());
+            if (auto paramsTree = root.getChildWithName(apvts_.state.getType()); paramsTree.isValid()) {
+                auto copyTree = paramsTree.createCopy();
+                clampLegacyPbRange(copyTree);
+                apvts_.replaceState(copyTree);
+            }
         }
         // Force discrete/bool JUCE parameters to resnap stored float value from restored APVTS state.
         for (const auto& sp : pss680::kParamSpecs) {
@@ -1726,8 +1761,23 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                 standaloneFm_.setVoicePatch(presetBanks_[0].presets[size_t(savedProg)].patch, true);
                 pendingPatch_ = presetBanks_[0].presets[size_t(savedProg)].patch;
             }
-            if (!isLegacyV1)
+            if (!isLegacyV1) {
+                if (stateVersion < 3) {
+                    auto mappings = root.getChildWithName("MidiCcMappings");
+                    int mi = 0;
+                    while (mappings.isValid() && mi < mappings.getNumChildren()) {
+                        auto m = mappings.getChild(mi);
+                        if (m.hasType("Mapping") && m.getProperty("id").toString() == "pitch_bend_range") {
+                            const double mn = std::clamp(static_cast<double>(m.getProperty("min", 0.0)), 0.0, 1.0);
+                            const double mx = std::clamp(static_cast<double>(m.getProperty("max", 1.0)), 0.0, 1.0);
+                            m.setProperty("min", (13.0 + 11.0 * mn) / 24.0, nullptr);
+                            m.setProperty("max", (13.0 + 11.0 * mx) / 24.0, nullptr);
+                        }
+                        ++mi;
+                    }
+                }
                 midiCc_.restoreState(root);
+            }
             if (isLegacyV1)
                 midiCc_.clearPerformance();
             // The SRAM and the engine have the voice. A full resync keeps the User Banks.
@@ -2625,6 +2675,7 @@ bool OpenAmPss680Processor::deleteUserPatchBank(const juce::String& bankId) {
 
 juce::MemoryBlock OpenAmPss680Processor::capturePatchStateBlock() {
     juce::ValueTree t("PSS680Patch");
+    t.setProperty("version", 3, nullptr);
     t.addChild(apvts_.copyState(), -1, nullptr);
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
@@ -2665,9 +2716,23 @@ void OpenAmPss680Processor::applyPatchStateBlock(const juce::MemoryBlock& mb, bo
         }
     }
 
+    const int patchVersion = int(t.getProperty("version", 2));
     syncingParams_.store(true, std::memory_order_relaxed);
-    if (auto paramsTree = t.getChildWithName(apvts_.state.getType()); paramsTree.isValid())
-        apvts_.replaceState(paramsTree.createCopy());
+    if (auto paramsTree = t.getChildWithName(apvts_.state.getType()); paramsTree.isValid()) {
+        auto copyTree = paramsTree.createCopy();
+        if (patchVersion < 3) {
+            int ci = 0;
+            while (ci < copyTree.getNumChildren()) {
+                auto ch = copyTree.getChild(ci);
+                if (ch.hasType("PARAM") && ch.getProperty("id").toString() == "pitch_bend_range" && ch.hasProperty("value")) {
+                    const double v = std::clamp(static_cast<double>(ch.getProperty("value")), 1.0, 12.0);
+                    ch.setProperty("value", v, nullptr);
+                }
+                ++ci;
+            }
+        }
+        apvts_.replaceState(copyTree);
+    }
     for (const auto& sp : pss680::kParamSpecs) {
         if (auto* p = apvts_.getParameter(sp.apvtsId)) {
             if (auto* raw = apvts_.getRawParameterValue(sp.apvtsId))

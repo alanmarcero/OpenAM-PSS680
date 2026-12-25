@@ -119,6 +119,8 @@ public:
 
     void setPitchBendAdc(uint8_t adc0to127);
     void setPitchBendNormalized(float bipolarMinus1ToPlus1);
+    void setPitchBendRange(int semitones);
+    int pitchBendRange() const noexcept { return pitchBendRange_; }
 
     void pressEffectButton(int effectIdx0to5);
     void pressDrumPad(int padIdx0to7);
@@ -212,6 +214,7 @@ private:
     uint8_t panelStrobeHi_ = 0;
     std::array<uint8_t, 12> dispRegs_{};
     uint8_t pitchBendAdc_ = 0x40;
+    int8_t  pitchBendRange_ = 1;
     uint8_t batteryStatus_ = 0x00;
 
     std::array<uint8_t, 11> keyMatrix_{};

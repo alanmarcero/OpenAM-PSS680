@@ -840,6 +840,9 @@ int runFullUiTests() {
             // Select Voice 99 (Sine Wave) for clean frequency measurement
             proc.uiSelectBankAndPatch(0, 99);
             proc.uiSetParamValue(pss680::ParamId::FxVibrato, 0.0f);
+            proc.uiSetParamValue(pss680::ParamId::FxPortamento, 0.0f);
+            proc.uiSetParamValue(pss680::ParamId::FxChorus, 0.0f);
+            proc.uiSetParamValue(pss680::ParamId::FxDuet, 0.0f);
             proc.uiSetParamValue(pss680::ParamId::PitchBendRange, 2.0f);
 
             // Pitch Bend wheel drag -> pump -> audible pitch increase -> mouseUp snaps 0.0f
@@ -859,6 +862,42 @@ int runFullUiTests() {
             ed->panel().mouseUp(makeMouseEvent(ed->panel(), pbPt.translated(0.0f, -50.0f)));
             pumpBlocks(proc, 2);
             check(std::abs(proc.getUiSnapshot().pitchBend) < 0.01f, "Pitch Bend mouseUp springs back to 0.0");
+
+            // PSS680-c10: negative Pitch Bend Range (-2 ST) reverses wheel polarity, and legacy v2 state migrates 1..12 -> +1..+12.
+            proc.uiSetParamValue(pss680::ParamId::PitchBendRange, -2.0f);
+            pumpBlocks(proc, 2);
+            ed->panel().mouseDown(makeMouseEvent(ed->panel(), pbPt));
+            ed->panel().mouseDrag(makeMouseEvent(ed->panel(), pbPt.translated(0.0f, -50.0f)));
+            std::vector<float> negBentCap;
+            pumpBlocks(proc, 12, nullptr, &negBentCap);
+            const double hzNegBent = measureFreqHz(negBentCap, 48000.0);
+            check(hzNegBent < hzBase * 0.96, "Negative Pitch Bend Range (-2 ST) bends live audio pitch downward on upward wheel drag");
+            ed->panel().mouseUp(makeMouseEvent(ed->panel(), pbPt.translated(0.0f, -50.0f)));
+            pumpBlocks(proc, 2);
+
+            juce::MemoryBlock curSt;
+            proc.getStateInformation(curSt);
+            auto v2Xml = juce::AudioProcessor::getXmlFromBinary(curSt.getData(), static_cast<int>(curSt.getSize()));
+            if (v2Xml != nullptr) {
+                v2Xml->setAttribute("version", 2);
+                if (auto* pXml = v2Xml->getChildByName(proc.apvts().state.getType())) {
+                    int ci = 0;
+                    while (ci < pXml->getNumChildElements()) {
+                        auto* ch = pXml->getChildElement(ci);
+                        if (ch->hasTagName("PARAM") && ch->getStringAttribute("id") == "pitch_bend_range")
+                            ch->setAttribute("value", 7.0);
+                        ++ci;
+                    }
+                }
+                juce::MemoryBlock v2Mb;
+                juce::AudioProcessor::copyXmlToBinary(*v2Xml, v2Mb);
+                proc.setStateInformation(v2Mb.getData(), static_cast<int>(v2Mb.getSize()));
+                auto* pbParam = proc.apvts().getParameter("pitch_bend_range");
+                check(std::lround(proc.apvts().getRawParameterValue("pitch_bend_range")->load()) == 7
+                          && pbParam != nullptr && pbParam->getText(pbParam->getValue(), 16) == "+7 ST",
+                      "Legacy v2 state preserves Pitch Bend Range +7 ST");
+            }
+            proc.uiSetParamValue(pss680::ParamId::PitchBendRange, 2.0f);
 
             // Pitch Bend ignores scroll wheel, focusLost snaps 0.0, host MIDI PB syncs UI, CC 121 resets
             juce::MouseWheelDetails upWheel{};
