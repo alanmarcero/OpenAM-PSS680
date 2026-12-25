@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.7 - 2026-12-24
+
+### Fixed
+- In ROM mode, fast Voice automation no longer leaves the next note quiet or on an older voice. Before, the plugin sent a voice change in every block, faster than the hardware loads a voice, so the hardware was still working through older changes when the next note played.
+- In ROM mode, the TRANSPOSE, TUNING and MELODY VOL. buttons call up the parameters printed on them. Before, TRANSPOSE opened TUNING, TUNING opened MELODY VOL. and MELODY VOL. opened TRANSPOSE.
+- In ROM mode, the SYNCHRO START/ENDING pad arms SYNCHRO START and the SYNCHRO BREAK button switches SYNCHRO BREAK. Before, the two were swapped, and the pad lit with the SYNCHRO BREAK LED.
+- Without ROMs, one press of an ORCH, ATTACK, DECAY, FREQ or VALUE button acts once. Before, ORCH presses changed nothing, ATTACK, DECAY and FREQ could not reach both operators, and VALUE moved a voice parameter by 2 while the host parameter moved by 1.
+- Without ROMs, TRANSPOSE and TUNING show negative values as the hardware does, with a minus sign and a -1 glyph below -9. Before, -5 and +5 looked the same.
+- The status readout in the top bar shows an editor control's new value after a drag, scroll, click or double-click on it. Before, it kept the value from when the pointer arrived.
+
 ## 2.0.6 - 2026-12-24
 
 ### Fixed
