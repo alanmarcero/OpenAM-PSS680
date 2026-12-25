@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.8 - 2026-12-25
+
+### Fixed
+- Pitch Bend Range covers -12 to +12 semitones, matching the hardware MIDI mode range (negative values invert pitch-wheel polarity and 0 holds the base pitch). Saved sessions keep their existing +1 to +12 ranges and CC mapping bounds.
+
 ## 2.0.7 - 2026-12-24
 
 ### Fixed
