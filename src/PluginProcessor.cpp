@@ -2180,6 +2180,7 @@ void OpenAmPss680Processor::uiEndParamGesture(const juce::String& id) {
 void OpenAmPss680Processor::uiSetParamValue(pss680::ParamId id, float plainVal) {
     const auto& sp = pss680::paramSpec(id);
     const float clamped = std::clamp(plainVal, sp.minVal, sp.maxVal);
+    midiCc_.clearOverride(sp.apvtsId);
     setParamSynced(apvts_, sp.apvtsId, clamped);
 }
 

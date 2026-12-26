@@ -502,7 +502,9 @@ bool Pss680EditorDeck::handleMouseDrag(juce::Point<float> logicalPt, const juce:
     return true;
 }
 
-bool Pss680EditorDeck::handleMouseUp(juce::Point<float> /*logicalPt*/, const juce::MouseEvent& /*e*/) {
+bool Pss680EditorDeck::handleMouseUp(juce::Point<float> /*logicalPt*/, const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return false;
     if (draggingSlot_ < 0)
         return false;
     endActiveGesture();

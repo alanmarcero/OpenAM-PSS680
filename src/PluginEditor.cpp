@@ -40,13 +40,23 @@ OpenAmPss680Editor::OpenAmPss680Editor(OpenAmPss680Processor& proc)
 OpenAmPss680Editor::~OpenAmPss680Editor() {
     stopTimer();
     juce::PopupMenu::dismissAllActiveMenus();
-    if (auditionKeyActive_) {
-        proc_.uiSetKeyboardKey(24, false, 0);
-        auditionKeyActive_ = false;
-    }
+    stopAuditionNote();
+    panel_.releaseAllPerformanceInputs();
     fileChooser_.reset();
     patchBrowser_.reset();
     settingsDialog_.reset();
+}
+
+void OpenAmPss680Editor::stopAuditionNote() {
+    if (!auditionKeyActive_)
+        return;
+    proc_.uiSetKeyboardKey(24, false, 0);
+    auditionKeyActive_ = false;
+    auditionTicksRemaining_ = 0;
+}
+
+void OpenAmPss680Editor::syncOverlayFocusState() {
+    panel_.setOverlayActive(patchBrowser_ != nullptr || settingsDialog_ != nullptr);
 }
 
 int OpenAmPss680Editor::computeFittedWidth(int currentWidth, int logicalW, int logicalH) {
@@ -100,7 +110,9 @@ void OpenAmPss680Editor::setBrowserOverlayVisible(bool show) {
         return;
     }
     if (!show && patchBrowser_) {
+        stopAuditionNote();
         patchBrowser_.reset();
+        syncOverlayFocusState();
         repaint();
     }
 }
@@ -112,16 +124,20 @@ void OpenAmPss680Editor::setSettingsOverlayVisible(bool show) {
     }
     if (!show && settingsDialog_) {
         settingsDialog_.reset();
+        syncOverlayFocusState();
         repaint();
     }
 }
 
 void OpenAmPss680Editor::togglePatchBrowserOverlay() {
     if (patchBrowser_) {
+        stopAuditionNote();
         patchBrowser_.reset();
+        syncOverlayFocusState();
         repaint();
         return;
     }
+    panel_.releaseAllPerformanceInputs();
     settingsDialog_.reset();
     proc_.rebuildPatchManagerBanks();
 
@@ -135,6 +151,7 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
         auditionKeyActive_ = true;
         auditionTicksRemaining_ = 9; // ~450 ms @ 20 Hz
     };
+    cb.onStopAudition = [this] { stopAuditionNote(); };
     cb.onSavePatch = [this](const juce::String& name, const juce::String& cat) {
         const auto bankId = (patchBrowser_ != nullptr && patchBrowser_->selectedBankId().isNotEmpty())
             ? patchBrowser_->selectedBankId()
@@ -201,19 +218,23 @@ void OpenAmPss680Editor::togglePatchBrowserOverlay() {
     cb.onDuplicateUserBank = [this](const juce::String& id) { proc_.duplicateUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
     cb.onDeleteUserBank = [this](const juce::String& id) { proc_.deleteUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
     cb.onRescan = [this] { proc_.rebuildPatchManagerBanks(); };
-    cb.onClose = [this] { patchBrowser_.reset(); repaint(); };
+    cb.onClose = [this] { stopAuditionNote(); patchBrowser_.reset(); syncOverlayFocusState(); repaint(); };
 
     patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(proc_.patchManager(), std::move(cb));
     addAndMakeVisible(*patchBrowser_);
+    syncOverlayFocusState();
     resized();
 }
 
 void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
     if (settingsDialog_) {
         settingsDialog_.reset();
+        syncOverlayFocusState();
         repaint();
         return;
     }
+    stopAuditionNote();
+    panel_.releaseAllPerformanceInputs();
     patchBrowser_.reset();
 
     suite::ExtendedSettingsDialog::Callbacks cb;
@@ -224,7 +245,7 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
     cb.onSaveDefaults = [this]() { proc_.getExtendedSettings().saveDefaults("OpenAM-PSS680"); };
     cb.onSaveCcProfile = [this](const juce::File& f) { proc_.midiCc().saveProfile(f); };
     cb.onLoadCcProfile = [this](const juce::File& f) { proc_.midiCc().loadProfile(f); };
-    cb.onClose = [this] { settingsDialog_.reset(); repaint(); };
+    cb.onClose = [this] { settingsDialog_.reset(); syncOverlayFocusState(); repaint(); };
 
     auto romInfo = proc_.buildHardwareRomInfo();
     romInfo.onBrowseRom = [this] {
@@ -273,6 +294,7 @@ void OpenAmPss680Editor::toggleExtendedSettingsOverlay() {
     settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
         proc_.getExtendedSettings(), &proc_.midiCc(), &proc_.mtsClient(), romInfo, std::move(cb), "OpenAM-PSS680");
     addAndMakeVisible(*settingsDialog_);
+    syncOverlayFocusState();
     resized();
 }
 
@@ -360,6 +382,11 @@ void OpenAmPss680Editor::filesDropped(const juce::StringArray& files, int, int) 
 }
 
 bool OpenAmPss680Editor::keyPressed(const juce::KeyPress& key) {
+    if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0)
+        return false;
+    const bool overlayOpen = patchBrowser_ != nullptr || settingsDialog_ != nullptr;
+    const bool textInputActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
         if (patchBrowser_) {
             setBrowserOverlayVisible(false);
@@ -369,10 +396,13 @@ bool OpenAmPss680Editor::keyPressed(const juce::KeyPress& key) {
             setSettingsOverlayVisible(false);
             return true;
         }
+        stopAuditionNote();
         panel_.releaseAllPerformanceInputs();
         proc_.uiClearAllKeys();
         return true;
     }
+    if (overlayOpen || textInputActive)
+        return false;
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
         if (key.getModifiers().isShiftDown()) {
             proc_.performRedo();

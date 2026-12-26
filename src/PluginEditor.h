@@ -39,6 +39,8 @@ public:
 
 private:
     void timerCallback() override;
+    void stopAuditionNote();
+    void syncOverlayFocusState();
     void applyUiPreferences(const suite::ExtendedSettings& s);
     void updateResizeConstraints(bool expanded);
     void togglePatchBrowserOverlay();

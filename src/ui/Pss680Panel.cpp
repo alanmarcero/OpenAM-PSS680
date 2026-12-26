@@ -221,28 +221,28 @@ void Pss680Panel::rebuildLayout() {
               "Next patch in active bank (hold to step rapidly)",
               [this] { proc_.uiStepPatch(+1); }, true, +1);
 
-    addTopBtn({ 710.0f, 5.0f, 74.0f, 24.0f }, "top_load_rom", "Load ROM",
+    addTopBtn({ 700.0f, 5.0f, 74.0f, 24.0f }, "top_load_rom", "Load ROM",
               "Load optional PSS-680 XE416D00 + XE405B00 ROMs (.zip / .bin) for 65C02 Rhythm & PCM Drums",
               [this] { openRomChooser(); });
-    addTopBtn({ 788.0f, 5.0f, 58.0f, 24.0f }, "top_import", "Import SysEx",
+    addTopBtn({ 778.0f, 5.0f, 58.0f, 24.0f }, "top_import", "Import SysEx",
               "Import PSS-680 Format 00H SysEx (.syx / .mid), .pss680patch, or Patch Pack (.zip)",
               [this] { openSysexLoader(); });
-    addTopBtn({ 850.0f, 5.0f, 48.0f, 24.0f }, "top_save", "Save SysEx",
+    addTopBtn({ 840.0f, 5.0f, 48.0f, 24.0f }, "top_save", "Save SysEx",
               "Export active FM voice as 72-byte PSS-680 Format 00H SysEx (.syx)",
               [this] { openSysexSaver(); });
-    addTopBtn({ 902.0f, 5.0f, 48.0f, 24.0f }, "top_dump", "Bulk Dump",
+    addTopBtn({ 892.0f, 5.0f, 48.0f, 24.0f }, "top_dump", "Bulk Dump",
               "Transmit 12-frame PSS-680 Custom Bank & Sequencer SysEx Bulk Dump to MIDI OUT",
               [this] {
                   proc_.uiTriggerBulkDump();
                   showStatusHint("Queued PSS-680 SysEx Bulk Dump to MIDI OUT");
               });
-    addTopBtn({ 956.0f, 5.0f, 22.0f, 24.0f }, "top_ab_a", "Compare A",
+    addTopBtn({ 946.0f, 5.0f, 22.0f, 24.0f }, "top_ab_a", "Compare A",
               "Switch to A/B Compare Slot A",
               [this] { proc_.selectAbSlot(0); });
-    addTopBtn({ 980.0f, 5.0f, 22.0f, 24.0f }, "top_ab_b", "Compare B",
+    addTopBtn({ 970.0f, 5.0f, 22.0f, 24.0f }, "top_ab_b", "Compare B",
               "Switch to A/B Compare Slot B",
               [this] { proc_.selectAbSlot(1); });
-    addTopBtn({ 1004.0f, 5.0f, 32.0f, 24.0f }, "top_ab_cpy", "Copy A/B",
+    addTopBtn({ 994.0f, 5.0f, 42.0f, 24.0f }, "top_ab_cpy", "Copy A/B",
               "Copy active A/B Compare slot into the alternate slot",
               [this] { proc_.copyActiveAbSlot(); });
     addTopBtn({ 1042.0f, 5.0f, 26.0f, 24.0f }, "top_undo", "Undo",
@@ -266,13 +266,13 @@ void Pss680Panel::rebuildLayout() {
               [this] { releaseAllPerformanceInputs(); proc_.uiClearAllKeys(); });
 
     // ---- Tier 1: Speakers + Reference Tables + Upper Control Deck ----
-    leftSpeakerRect_  = {   20.0f, 50.0f, 182.0f, 304.0f };
-    rightSpeakerRect_ = { 1238.0f, 50.0f, 182.0f, 304.0f };
+    leftSpeakerRect_  = {   18.0f, 46.0f, 136.0f, 308.0f };
+    rightSpeakerRect_ = { 1286.0f, 46.0f, 136.0f, 308.0f };
 
-    voiceTableRect_   = {  210.0f, 48.0f, 344.0f, 146.0f };
-    styleTableRect_   = {  560.0f, 48.0f, 368.0f, 146.0f };
-    fmDiagramRect_    = {  936.0f, 48.0f, 150.0f, 146.0f };
-    midiChartRect_    = { 1094.0f, 48.0f, 136.0f, 146.0f };
+    voiceTableRect_   = {  162.0f, 40.0f, 400.0f, 158.0f };
+    styleTableRect_   = {  568.0f, 40.0f, 420.0f, 158.0f };
+    fmDiagramRect_    = {  994.0f, 40.0f, 146.0f, 158.0f };
+    midiChartRect_    = { 1146.0f, 40.0f, 132.0f, 158.0f };
 
     powerSliderRect_  = { 216.0f, 224.0f, 28.0f, 114.0f };
     volumeSliderRect_ = { 250.0f, 224.0f, 30.0f, 114.0f };
@@ -570,56 +570,56 @@ void Pss680Panel::paintStaticFaceplate(juce::Graphics& g) const {
     drawSteppedSpeakerGrille(g, rightSpeakerRect_, 8);
 
     // ---- Top Printed Reference Strip (Directly on Dark Matte-Charcoal Polystyrene) ----
-    // 1. VOICE LIST (00-99, 5 columns x 20 rows)
+    // 1. VOICE LIST (00-99, 5 columns x 20 rows, >= 8.0f logical height for crisp 0.75x legibility)
     {
         g.setColour(pal::kSilkBlue);
-        g.setFont(res_.condensedBold(10.0f));
-        g.drawText("VOICE LIST", int(voiceTableRect_.getX()), int(voiceTableRect_.getY()), 120, 12,
+        g.setFont(res_.condensedBold(9.5f));
+        g.drawText("VOICE LIST", int(voiceTableRect_.getX()), int(voiceTableRect_.getY()), 120, 11,
                    juce::Justification::centredLeft, false);
         g.setColour(pal::kSilkBlue.withAlpha(0.45f));
-        g.fillRect(voiceTableRect_.getX(), voiceTableRect_.getY() + 12.0f, voiceTableRect_.getWidth(), 0.9f);
+        g.fillRect(voiceTableRect_.getX(), voiceTableRect_.getY() + 11.0f, voiceTableRect_.getWidth(), 0.9f);
 
         const float colW = voiceTableRect_.getWidth() / 5.0f;
-        const float rowH = (voiceTableRect_.getHeight() - 15.0f) / 20.0f;
-        g.setFont(res_.condensedBold(7.1f));
+        const float rowH = (voiceTableRect_.getHeight() - 12.5f) / 20.0f;
+        g.setFont(res_.condensedBold(8.0f));
         for (int i = 0; i < 100; ++i) {
             const int col = i / 20;
             const int row = i % 20;
             const float x = voiceTableRect_.getX() + float(col) * colW;
-            const float y = voiceTableRect_.getY() + 14.0f + float(row) * rowH;
+            const float y = voiceTableRect_.getY() + 12.0f + float(row) * rowH;
             char num[4];
             std::snprintf(num, sizeof(num), "%02d", i);
-            g.setColour(pal::kSilkBlue.brighter(0.12f));
-            g.drawText(num, int(x), int(y), 11, int(rowH) + 1, juce::Justification::centredLeft, false);
-            g.setColour(pal::kSilkWhite.withAlpha(0.92f));
-            g.drawText(pss680::voiceName(i), int(x + 11.5f), int(y), int(colW - 12.5f), int(rowH) + 1,
+            g.setColour(pal::kSilkBlue.brighter(0.14f));
+            g.drawText(num, int(x), int(y), 12, int(rowH) + 2, juce::Justification::centredLeft, false);
+            g.setColour(pal::kSilkWhite.withAlpha(0.94f));
+            g.drawText(pss680::voiceName(i), int(x + 12.5f), int(y), int(colW - 13.5f), int(rowH) + 2,
                        juce::Justification::centredLeft, true);
         }
     }
 
-    // 2. STYLE LIST (00-99, 5 columns x 20 rows)
+    // 2. STYLE LIST (00-99, 5 columns x 20 rows, >= 8.0f logical height for crisp 0.75x legibility)
     {
         g.setColour(pal::kSilkBlue);
-        g.setFont(res_.condensedBold(10.0f));
-        g.drawText("STYLE LIST", int(styleTableRect_.getX()), int(styleTableRect_.getY()), 120, 12,
+        g.setFont(res_.condensedBold(9.5f));
+        g.drawText("STYLE LIST", int(styleTableRect_.getX()), int(styleTableRect_.getY()), 120, 11,
                    juce::Justification::centredLeft, false);
         g.setColour(pal::kSilkBlue.withAlpha(0.45f));
-        g.fillRect(styleTableRect_.getX(), styleTableRect_.getY() + 12.0f, styleTableRect_.getWidth(), 0.9f);
+        g.fillRect(styleTableRect_.getX(), styleTableRect_.getY() + 11.0f, styleTableRect_.getWidth(), 0.9f);
 
         const float colW = styleTableRect_.getWidth() / 5.0f;
-        const float rowH = (styleTableRect_.getHeight() - 15.0f) / 20.0f;
-        g.setFont(res_.condensedBold(6.55f));
+        const float rowH = (styleTableRect_.getHeight() - 12.5f) / 20.0f;
+        g.setFont(res_.condensedBold(8.0f));
         for (int i = 0; i < 100; ++i) {
             const int col = i / 20;
             const int row = i % 20;
             const float x = styleTableRect_.getX() + float(col) * colW;
-            const float y = styleTableRect_.getY() + 14.0f + float(row) * rowH;
+            const float y = styleTableRect_.getY() + 12.0f + float(row) * rowH;
             char num[4];
             std::snprintf(num, sizeof(num), "%02d", i);
-            g.setColour(pal::kSilkBlue.brighter(0.12f));
-            g.drawText(num, int(x), int(y), 10, int(rowH) + 1, juce::Justification::centredLeft, false);
-            g.setColour(pal::kSilkWhite.withAlpha(0.92f));
-            g.drawText(pss680::styleName(i), int(x + 10.5f), int(y), int(colW - 11.5f), int(rowH) + 1,
+            g.setColour(pal::kSilkBlue.brighter(0.14f));
+            g.drawText(num, int(x), int(y), 12, int(rowH) + 2, juce::Justification::centredLeft, false);
+            g.setColour(pal::kSilkWhite.withAlpha(0.94f));
+            g.drawText(pss680::styleName(i), int(x + 12.5f), int(y), int(colW - 13.5f), int(rowH) + 2,
                        juce::Justification::centredLeft, true);
         }
     }
@@ -721,15 +721,15 @@ void Pss680Panel::paintStaticFaceplate(juce::Graphics& g) const {
 
     // Horizontal divider between Reference Print Strip and Upper Control Deck
     g.setColour(juce::Colour(0xFF111318));
-    g.fillRect(212.0f, 196.0f, 1016.0f, 1.5f);
+    g.fillRect(162.0f, 199.0f, 1116.0f, 1.5f);
 
     // ---- Upper Control Deck Section Headers & Static Silkscreen ----
     auto drawSectionTitle = [&](float x, float w, const char* title) {
         g.setColour(pal::kSilkGold);
         g.setFont(res_.condensedBold(9.5f));
-        g.drawText(title, int(x), 200, int(w), 12, juce::Justification::centred, false);
+        g.drawText(title, int(x), 201, int(w), 12, juce::Justification::centred, false);
         g.setColour(pal::kSilkGold.withAlpha(0.50f));
-        g.fillRect(x + 2.0f, 212.0f, w - 4.0f, 1.0f);
+        g.fillRect(x + 2.0f, 213.0f, w - 4.0f, 1.0f);
     };
 
     drawSectionTitle(214.0f,  68.0f, "PWR / VOL");
@@ -900,7 +900,7 @@ void Pss680Panel::paintTopUtilityBar(juce::Graphics& g, const OpenAmPss680Proces
     drawTopUtilityPill(g, { 522.0f, 5.0f, 24.0f, 24.0f }, ">", false, hoveredZoneId_ == "top_next", pal::kSilkBlue, res_);
 
     // Compact status / live hover telemetry pill
-    const juce::Rectangle<float> stPill(552.0f, 5.0f, 152.0f, 24.0f);
+    const juce::Rectangle<float> stPill(552.0f, 5.0f, 142.0f, 24.0f);
     const bool showHintInPill = hoverStatusOverride_.isEmpty() && !injectedMode_ && statusHint_.isNotEmpty();
     g.setColour(juce::Colour(0xFF101318));
     g.fillRoundedRectangle(stPill, 4.0f);
@@ -927,15 +927,15 @@ void Pss680Panel::paintTopUtilityBar(juce::Graphics& g, const OpenAmPss680Proces
     }
 
     // Right studio actions
-    drawTopUtilityPill(g, { 710.0f, 5.0f, 74.0f, 24.0f }, "LOAD ROM", s.romsLoaded, hoveredZoneId_ == "top_load_rom", pal::kSilkBlue, res_);
-    drawTopUtilityPill(g, { 788.0f, 5.0f, 58.0f, 24.0f }, "IMPORT", false, hoveredZoneId_ == "top_import", pal::kSilkBlue, res_);
-    drawTopUtilityPill(g, { 850.0f, 5.0f, 48.0f, 24.0f }, "SAVE", false, hoveredZoneId_ == "top_save", pal::kSilkBlue, res_);
-    drawTopUtilityPill(g, { 902.0f, 5.0f, 48.0f, 24.0f }, "DUMP", false, hoveredZoneId_ == "top_dump", pal::kSilkGold, res_);
+    drawTopUtilityPill(g, { 700.0f, 5.0f, 74.0f, 24.0f }, "LOAD ROM", s.romsLoaded, hoveredZoneId_ == "top_load_rom", pal::kSilkBlue, res_);
+    drawTopUtilityPill(g, { 778.0f, 5.0f, 58.0f, 24.0f }, "IMPORT", false, hoveredZoneId_ == "top_import", pal::kSilkBlue, res_);
+    drawTopUtilityPill(g, { 840.0f, 5.0f, 48.0f, 24.0f }, "SAVE", false, hoveredZoneId_ == "top_save", pal::kSilkBlue, res_);
+    drawTopUtilityPill(g, { 892.0f, 5.0f, 48.0f, 24.0f }, "DUMP", false, hoveredZoneId_ == "top_dump", pal::kSilkGold, res_);
 
     const int ab = proc_.abActiveSlot();
-    drawTopUtilityPill(g, { 956.0f, 5.0f, 22.0f, 24.0f }, "A", ab == 0, hoveredZoneId_ == "top_ab_a", pal::kSilkGold, res_);
-    drawTopUtilityPill(g, { 980.0f, 5.0f, 22.0f, 24.0f }, "B", ab == 1, hoveredZoneId_ == "top_ab_b", pal::kSilkGold, res_);
-    drawTopUtilityPill(g, { 1004.0f, 5.0f, 32.0f, 24.0f }, ab == 0 ? "A>B" : "B>A", false, hoveredZoneId_ == "top_ab_cpy", pal::kSilkGold, res_);
+    drawTopUtilityPill(g, { 946.0f, 5.0f, 22.0f, 24.0f }, "A", ab == 0, hoveredZoneId_ == "top_ab_a", pal::kSilkGold, res_);
+    drawTopUtilityPill(g, { 970.0f, 5.0f, 22.0f, 24.0f }, "B", ab == 1, hoveredZoneId_ == "top_ab_b", pal::kSilkGold, res_);
+    drawTopUtilityPill(g, { 994.0f, 5.0f, 42.0f, 24.0f }, ab == 0 ? "A>B" : "B>A", false, hoveredZoneId_ == "top_ab_cpy", pal::kSilkGold, res_);
 
     const juce::Rectangle<float> undoR(1042.0f, 5.0f, 26.0f, 24.0f);
     const juce::Rectangle<float> redoR(1070.0f, 5.0f, 28.0f, 24.0f);
@@ -1057,21 +1057,21 @@ void Pss680Panel::paintUpperDeckDynamic(juce::Graphics& g, const OpenAmPss680Pro
     // Active highlight indicator inside Voice / Style top printed tables
     if (s.panel.currentVoice < 100) {
         const float colW = voiceTableRect_.getWidth() / 5.0f;
-        const float rowH = (voiceTableRect_.getHeight() - 15.0f) / 20.0f;
+        const float rowH = (voiceTableRect_.getHeight() - 12.5f) / 20.0f;
         const int col = s.panel.currentVoice / 20;
         const int row = s.panel.currentVoice % 20;
         g.setColour(pal::kSilkGold.withAlpha(0.24f));
         g.fillRoundedRectangle(voiceTableRect_.getX() + float(col) * colW,
-                               voiceTableRect_.getY() + 14.0f + float(row) * rowH, colW - 1.0f, rowH, 1.5f);
+                               voiceTableRect_.getY() + 12.0f + float(row) * rowH, colW - 1.0f, rowH, 1.5f);
     }
     if (s.panel.currentStyle < 100) {
         const float colW = styleTableRect_.getWidth() / 5.0f;
-        const float rowH = (styleTableRect_.getHeight() - 15.0f) / 20.0f;
+        const float rowH = (styleTableRect_.getHeight() - 12.5f) / 20.0f;
         const int col = s.panel.currentStyle / 20;
         const int row = s.panel.currentStyle % 20;
         g.setColour(pal::kSilkBlue.withAlpha(0.22f));
         g.fillRoundedRectangle(styleTableRect_.getX() + float(col) * colW,
-                               styleTableRect_.getY() + 14.0f + float(row) * rowH, colW - 1.0f, rowH, 1.5f);
+                               styleTableRect_.getY() + 12.0f + float(row) * rowH, colW - 1.0f, rowH, 1.5f);
     }
 
     // 1. Vertical POWER & VOLUME sliders
@@ -1603,20 +1603,20 @@ void Pss680Panel::mouseDown(const juce::MouseEvent& e) {
     }
 
     // 6. Clickable top printed 100-Voice and 100-Style tables
-    if (!isMenuTrigger(e) && voiceTableRect_.withTrimmedTop(14.0f).contains(pt)) {
+    if (!isMenuTrigger(e) && voiceTableRect_.withTrimmedTop(12.0f).contains(pt)) {
         const float colW = voiceTableRect_.getWidth() / 5.0f;
-        const float rowH = (voiceTableRect_.getHeight() - 15.0f) / 20.0f;
+        const float rowH = (voiceTableRect_.getHeight() - 12.5f) / 20.0f;
         const int col = std::clamp(int((pt.x - voiceTableRect_.getX()) / colW), 0, 4);
-        const int row = std::clamp(int((pt.y - (voiceTableRect_.getY() + 14.0f)) / rowH), 0, 19);
+        const int row = std::clamp(int((pt.y - (voiceTableRect_.getY() + 12.0f)) / rowH), 0, 19);
         proc_.uiSelectVoice(col * 20 + row);
         triggerRepaint();
         return;
     }
-    if (!isMenuTrigger(e) && styleTableRect_.withTrimmedTop(14.0f).contains(pt)) {
+    if (!isMenuTrigger(e) && styleTableRect_.withTrimmedTop(12.0f).contains(pt)) {
         const float colW = styleTableRect_.getWidth() / 5.0f;
-        const float rowH = (styleTableRect_.getHeight() - 15.0f) / 20.0f;
+        const float rowH = (styleTableRect_.getHeight() - 12.5f) / 20.0f;
         const int col = std::clamp(int((pt.x - styleTableRect_.getX()) / colW), 0, 4);
-        const int row = std::clamp(int((pt.y - (styleTableRect_.getY() + 14.0f)) / rowH), 0, 19);
+        const int row = std::clamp(int((pt.y - (styleTableRect_.getY() + 12.0f)) / rowH), 0, 19);
         proc_.uiSelectStyle(col * 20 + row);
         triggerRepaint();
         return;
@@ -1702,6 +1702,8 @@ void Pss680Panel::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void Pss680Panel::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     const auto pt = toLogical(e.position);
     stepHoldDelta_ = 0;
     stepHoldTicks_ = 0;
@@ -1849,9 +1851,9 @@ bool Pss680Panel::updateFaceplateHover(juce::Point<float> pt) {
     }
     if (nextTip.isEmpty() && voiceTableRect_.contains(pt)) {
         const float colW = voiceTableRect_.getWidth() / 5.0f;
-        const float rowH = (voiceTableRect_.getHeight() - 15.0f) / 20.0f;
+        const float rowH = (voiceTableRect_.getHeight() - 12.5f) / 20.0f;
         const int col = std::clamp(int((pt.x - voiceTableRect_.getX()) / colW), 0, 4);
-        const int row = std::clamp(int((pt.y - (voiceTableRect_.getY() + 14.0f)) / rowH), 0, 19);
+        const int row = std::clamp(int((pt.y - (voiceTableRect_.getY() + 12.0f)) / rowH), 0, 19);
         const int vIdx = std::clamp(col * 20 + row, 0, 99);
         char num[8]{};
         std::snprintf(num, sizeof(num), "%02d", vIdx);
@@ -1860,9 +1862,9 @@ bool Pss680Panel::updateFaceplateHover(juce::Point<float> pt) {
     }
     if (nextTip.isEmpty() && styleTableRect_.contains(pt)) {
         const float colW = styleTableRect_.getWidth() / 5.0f;
-        const float rowH = (styleTableRect_.getHeight() - 15.0f) / 20.0f;
+        const float rowH = (styleTableRect_.getHeight() - 12.5f) / 20.0f;
         const int col = std::clamp(int((pt.x - styleTableRect_.getX()) / colW), 0, 4);
-        const int row = std::clamp(int((pt.y - (styleTableRect_.getY() + 14.0f)) / rowH), 0, 19);
+        const int row = std::clamp(int((pt.y - (styleTableRect_.getY() + 12.0f)) / rowH), 0, 19);
         const int sIdx = std::clamp(col * 20 + row, 0, 99);
         char num[8]{};
         std::snprintf(num, sizeof(num), "%02d", sIdx);
@@ -2043,20 +2045,24 @@ void Pss680Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhe
 }
 
 void Pss680Panel::syncQwertyKeys(const std::function<bool(int)>& isKeyDownPred, juce::ModifierKeys mods) {
-    const bool blockNewNotes = mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown();
+    const bool textOrModalActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    const bool blockNewNotes = overlayActive_ || textOrModalActive
+                            || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown();
     bool changed = false;
 
     for (size_t i = 0; i < kQwertyMap.size(); ++i) {
-        const bool downNow = isKeyDownPred(kQwertyMap[i].keyCode);
+        const bool downNow = !blockNewNotes && isKeyDownPred(kQwertyMap[i].keyCode);
         const bool wasDown = qwertyKeyActive_[i];
-        // Always release a held note even if Cmd/Ctrl/Alt is currently held.
+        // Always release a held note even if an overlay, TextEditor, or Cmd/Ctrl/Alt becomes active.
         if (wasDown && !downNow) {
             qwertyKeyActive_[i] = false;
             proc_.uiSetKeyboardKey(kQwertyMap[i].keyIndex0to60, false, 0);
             changed = true;
             continue;
         }
-        if (!wasDown && downNow && !blockNewNotes) {
+        if (!wasDown && downNow) {
             qwertyKeyActive_[i] = true;
             proc_.uiSetKeyboardKey(kQwertyMap[i].keyIndex0to60, true, 110);
             changed = true;
@@ -2067,6 +2073,11 @@ void Pss680Panel::syncQwertyKeys(const std::function<bool(int)>& isKeyDownPred, 
 }
 
 bool Pss680Panel::keyPressed(const juce::KeyPress& key) {
+    if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0)
+        return false;
+    if (overlayActive_
+        || dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
         releaseAllPerformanceInputs();
         proc_.uiClearAllKeys();

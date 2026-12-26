@@ -56,6 +56,7 @@ public:
     void setInjectedSnapshot(const OpenAmPss680Processor::UiSnapshot& snap, bool enabled);
     void setQwertyCaptureEnabled(bool enabled);
     void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
+    void setOverlayActive(bool active) noexcept { overlayActive_ = active; }
 
     bool isExpanded() const noexcept { return expanded_; }
     void setExpanded(bool expanded);
@@ -151,6 +152,7 @@ private:
     bool expanded_ = false;
     bool qwertyEnabled_ = false;
     bool scrollWheelEnabled_ = true;
+    bool overlayActive_ = false;
 
     // Physical-scale cached static polystyrene chassis + speakers + printed tables + silkscreen
     juce::Image staticBg_;

@@ -1937,6 +1937,76 @@ int runFullUiTests() {
                           "PatchBrowser and ExtendedSettings overlays scale cleanly into 720x360 and dismiss on Escape");
                     check(brBtns >= 35 && brFires == 0 && sdBtns >= 20 && sdFires == 0,
                           "Right-click and Alt-click are suppressed across all PatchBrowser and ExtendedSettings buttons");
+
+                    // Wave 2: All 53 parameters round-trip getText <-> getValueForText & bare "0", CC overrides clear on reset/double-click
+                    // even when APVTS is already at default, secondary right-button mouseUp keeps held key active, and closing PatchBrowser releases audition key 24.
+                    bool allParamRtOk = true;
+                    for (auto* baseParam : proc.getParameters()) {
+                        auto* rp = dynamic_cast<juce::RangedAudioParameter*>(baseParam);
+                        if (rp == nullptr) continue;
+                        for (const float step : { 0.0f, 0.5f, 1.0f }) {
+                            const auto txt = rp->getText(step, 64).trim();
+                            const float parsed = rp->getValueForText(txt);
+                            if (!std::isfinite(parsed) || rp->getText(std::clamp(parsed, 0.0f, 1.0f), 64).trim() != txt) {
+                                std::printf("    PARAM RT FAIL %s: step=%.2f txt='%s' parsed=%.4f\n",
+                                            rp->paramID.toRawUTF8(), step, txt.toRawUTF8(), parsed);
+                                allParamRtOk = false;
+                            }
+                        }
+                        if (!std::isfinite(rp->getValueForText("0")))
+                            allParamRtOk = false;
+                    }
+                    check(allParamRtOk, "All 53 PSS-680 parameters round-trip getText <-> getValueForText and bare '0'");
+
+                    proc.midiCc().resetParamToDefault("master_volume");
+                    proc.midiCc().assignCc("master_volume", 7);
+                    proc.midiCc().applyCc(7, 0);
+                    const bool ccOverrode = proc.uiGetParamValue(pss680::ParamId::MasterVolume) < 0.05f;
+                    const auto volPt = ed->panel().fromLogical(ed->panel().volumeSliderRect().getCentre());
+                    ed->panel().mouseDoubleClick(makeMouseEvent(ed->panel(), volPt, juce::ModifierKeys::leftButtonModifier, 2));
+                    const bool ccClearedByDblClick = std::abs(proc.uiGetParamValue(pss680::ParamId::MasterVolume) - 0.90f) < 0.02f;
+                    proc.midiCc().assignCc("master_volume", -1);
+                    check(ccOverrode && ccClearedByDblClick,
+                          "Double-clicking volume slider clears active MIDI CC override even when APVTS is already at default");
+
+                    const auto keyPt = ed->panel().fromLogical(ed->panel().keyboardRect().getCentre());
+                    ed->panel().mouseDown(makeMouseEvent(ed->panel(), keyPt, juce::ModifierKeys::leftButtonModifier));
+                    pumpBlocks(proc, 1);
+                    bool keyHeld = false;
+                    for (bool kd : proc.getUiSnapshot().keysDown) if (kd) keyHeld = true;
+                    ed->panel().mouseUp(makeMouseEvent(ed->panel(), keyPt, juce::ModifierKeys::rightButtonModifier));
+                    pumpBlocks(proc, 1);
+                    bool stillHeldAfterRightUp = false;
+                    for (bool kd : proc.getUiSnapshot().keysDown) if (kd) stillHeldAfterRightUp = true;
+                    ed->panel().mouseDrag(makeMouseEvent(ed->panel(), { -20.0f, -20.0f }, juce::ModifierKeys::leftButtonModifier));
+                    pumpBlocks(proc, 1);
+                    bool heldAfterOffBed = false;
+                    for (bool kd : proc.getUiSnapshot().keysDown) if (kd) heldAfterOffBed = true;
+                    ed->panel().mouseUp(makeMouseEvent(ed->panel(), { -20.0f, -20.0f }, juce::ModifierKeys::leftButtonModifier));
+                    check(keyHeld && stillHeldAfterRightUp && !heldAfterOffBed,
+                          "Keybed ignores secondary right-button mouseUp and releases active key on off-keybed drag");
+
+                    // Audition Note 60 (key 24) cleanup when closing PatchBrowser early before 450 ms timer expires
+                    ed->setBrowserOverlayVisible(true);
+                    if (auto* pb = ed->patchBrowserOverlay()) {
+                        juce::Button* audBtn = nullptr;
+                        std::function<void(juce::Component&)> findAud = [&](juce::Component& r) {
+                            if (auto* b = dynamic_cast<juce::Button*>(&r); b != nullptr && b->getButtonText() == "Audition")
+                                audBtn = b;
+                            for (auto* s : r.getChildren()) findAud(*s);
+                        };
+                        findAud(*pb);
+                        if (audBtn != nullptr)
+                            audBtn->setToggleState(true, juce::dontSendNotification);
+                        pb->keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+                        pumpBlocks(proc, 1);
+                        const bool audStarted = proc.getUiSnapshot().keysDown[24];
+                        ed->setBrowserOverlayVisible(false);
+                        pumpBlocks(proc, 1);
+                        const bool audReleased = !proc.getUiSnapshot().keysDown[24];
+                        check(audStarted && audReleased,
+                              "Closing PatchBrowser immediately releases active auto-audition Note 60 (key 24)");
+                    }
                 }
             }
         }
@@ -1982,6 +2052,7 @@ int main(int argc, char** argv) {
     bool noRom = false;
     bool expanded = false;
     bool synthEdit = false;
+    int overlayKind = 0; // 1=browser, 2=settings
     float scale = 1.0f;
     juce::String outPath = "docs/screenshots/preview.png";
 
@@ -1992,6 +2063,7 @@ int main(int argc, char** argv) {
         if (arg == "--norom") { noRom = true; continue; }
         if (arg == "--expanded" || arg == "--deep") { expanded = true; continue; }
         if (arg == "--synth-edit") { synthEdit = true; expanded = true; continue; }
+        if (arg == "--overlay" && i + 1 < argc) { overlayKind = std::atoi(argv[++i]); continue; }
         if (arg == "--scale" && i + 1 < argc) { scale = std::clamp(std::stof(argv[++i]), 0.5f, 2.0f); continue; }
         if (arg == "--out" && i + 1 < argc) { outPath = argv[++i]; continue; }
         if (!arg.startsWith("--")) { outPath = arg; continue; }
@@ -2018,6 +2090,8 @@ int main(int argc, char** argv) {
     const int renderW = juce::roundToInt(float(OpenAmPss680Editor::kWidth) * scale);
     const int renderH = juce::roundToInt(float(logicalH) * scale);
     ed->setSize(renderW, renderH);
+    if (overlayKind == 1) ed->setBrowserOverlayVisible(true);
+    if (overlayKind == 2) ed->setSettingsOverlayVisible(true);
 
     if (demoMode) {
         proc.uiSetParamValue(pss680::ParamId::FxVibrato, 1.0f);
