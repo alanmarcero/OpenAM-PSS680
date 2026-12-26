@@ -545,18 +545,56 @@ void Pss680EditorDeck::setParamAndRefreshHover(pss680::ParamId id, float plain) 
 }
 
 void Pss680EditorDeck::publishHover() {
-    if (!onHoverChanged)
-        return;
-    if (hoveredSlot_ < 0) {
-        onHoverChanged({}, {}, -1, false);
+    juce::String nextName;
+    juce::String nextVal;
+    int nextCc = -1;
+    bool nextLocked = false;
+    if (hoveredSlot_ >= 0 && hoveredSlot_ < static_cast<int>(slots_.size())) {
+        const auto& s = slots_[static_cast<size_t>(hoveredSlot_)];
+        const auto& sp = pss680::paramSpec(s.paramId);
+        const float val = proc_.uiGetParamValue(s.paramId);
+        nextName = sp.name;
+        nextVal = pss680::formatParamValue(s.paramId, val);
+        nextCc = proc_.midiCc().assignment(sp.apvtsId);
+        nextLocked = proc_.midiCc().isLocked(sp.apvtsId);
+    }
+    if (nextName == lastHoverName_ && nextVal == lastHoverValue_
+        && nextCc == lastHoverCc_ && nextLocked == lastHoverLocked_) {
         return;
     }
-    const auto& s = slots_[static_cast<size_t>(hoveredSlot_)];
+    lastHoverName_ = nextName;
+    lastHoverValue_ = nextVal;
+    lastHoverCc_ = nextCc;
+    lastHoverLocked_ = nextLocked;
+    if (onHoverChanged)
+        onHoverChanged(nextName, nextVal, nextCc, nextLocked);
+}
+
+void Pss680EditorDeck::refreshHover() {
+    if (hoveredSlot_ < 0)
+        return;
+    publishHover();
+}
+
+juce::String Pss680EditorDeck::tooltipForSlot(int slotIdx) const {
+    if (slotIdx < 0 || slotIdx >= static_cast<int>(slots_.size()))
+        return {};
+    const auto& s = slots_[static_cast<size_t>(slotIdx)];
     const auto& sp = pss680::paramSpec(s.paramId);
     const float val = proc_.uiGetParamValue(s.paramId);
-    onHoverChanged(sp.name, pss680::formatParamValue(s.paramId, val),
-                   proc_.midiCc().assignment(sp.apvtsId),
-                   proc_.midiCc().isLocked(sp.apvtsId));
+    juce::String tip = juce::String(sp.name) + ": " + juce::String(pss680::formatParamValue(s.paramId, val));
+    const int cc = proc_.midiCc().assignment(sp.apvtsId);
+    if (cc >= 0)
+        tip += " [CC " + juce::String(cc) + "]";
+    if (proc_.midiCc().isLocked(sp.apvtsId))
+        tip += " [LOCKED]";
+    if (s.kind == ControlKind::Knob)
+        tip += " — Drag or scroll to adjust (Shift for fine; double-click to reset); Right/Alt-click for Lock / CC / Value";
+    if (s.kind == ControlKind::Toggle)
+        tip += " — Click to toggle; Right/Alt-click for Lock / CC / Value";
+    if (s.kind == ControlKind::SelectorOption)
+        tip += " — Click to select " + s.label + "; Right/Alt-click for Lock / CC / Value";
+    return tip;
 }
 
 bool Pss680EditorDeck::handleMouseMove(juce::Point<float> logicalPt) {
@@ -594,8 +632,7 @@ void Pss680EditorDeck::clearHover() {
     if (hoveredSlot_ == -1)
         return;
     hoveredSlot_ = -1;
-    if (onHoverChanged)
-        onHoverChanged({}, {}, -1, false);
+    publishHover();
 }
 
 } // namespace pss680ui

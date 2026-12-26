@@ -1708,6 +1708,237 @@ int runFullUiTests() {
                       }),
                       "LastSessionState stays off inside auval, auvaltool, pluginval and vst3plugintesthost");
             }
+
+            // 11i. UI Bug-Bash Regressions (PSS680-c12..c16, ATC1-c11, compact 720x360 overlays, MenuGuard)
+            {
+                // PSS680-c12: Accompaniment labels include SINGLE FINGER & FINGERED
+                const auto fitItems = ed->panel().collectLabelFitItems();
+                const bool hasSingleFinger = std::any_of(fitItems.begin(), fitItems.end(), [](const auto& it) {
+                    return it.text == "SINGLE FINGER";
+                });
+                const bool hasFingered = std::any_of(fitItems.begin(), fitItems.end(), [](const auto& it) {
+                    return it.text == "FINGERED";
+                });
+                check(hasSingleFinger && hasFingered,
+                      "PSS680-c12: Auto Accompaniment labels render SINGLE FINGER and FINGERED");
+
+                // PSS680-c13: Standalone no-ROM [c] MIDI MODE, [d] RECEIVE CH. FILTER, [E] TRANSMIT CH. / BULK DUMP
+                {
+                    OpenAmPss680Processor pMidi;
+                    pMidi.setStorageRootForTest(tempRoot);
+                    pMidi.setPlayConfigDetails(0, 2, 48000.0, 512);
+                    pMidi.prepareToPlay(48000.0, 512);
+                    pumpBlocks(pMidi, 1);
+                    const uint8_t tempoInit = pMidi.getUiSnapshot().panel.currentTempo;
+
+                    pMidi.uiPressFuncButton(4); // [c] MIDI MODE
+                    pumpBlocks(pMidi, 1);
+                    const auto c0 = pMidi.getUiSnapshot().panel.rightDisplay;
+                    pMidi.uiPressValueStep(+1);
+                    pumpBlocks(pMidi, 1);
+                    const auto c1 = pMidi.getUiSnapshot().panel.rightDisplay;
+
+                    pMidi.uiPressFuncButton(5); // [d] RECEIVE CH. FILTER -> Ch 1 ON ("d-1")
+                    pumpBlocks(pMidi, 1);
+                    const auto dCh1On = pMidi.getUiSnapshot().panel.rightDisplay;
+                    pMidi.uiPressValueStep(-1); // Mute Ch 1 -> "d 1"
+                    pumpBlocks(pMidi, 1);
+                    const auto dCh1Off = pMidi.getUiSnapshot().panel.rightDisplay;
+                    pMidi.uiPressFuncButton(5); // Second [d] press -> steps once to Ch 2 ON ("d-2")
+                    pumpBlocks(pMidi, 1);
+                    const auto dCh2On = pMidi.getUiSnapshot().panel.rightDisplay;
+
+                    pMidi.uiPressFuncButton(6); // [E] TRANSMIT CH. -> "E 1"
+                    pumpBlocks(pMidi, 1);
+                    const auto eCh1 = pMidi.getUiSnapshot().panel.rightDisplay;
+                    pMidi.uiPressValueStep(+1); // -> "E 2"
+                    pumpBlocks(pMidi, 1);
+                    const auto eCh2 = pMidi.getUiSnapshot().panel.rightDisplay;
+                    pMidi.uiPressFuncButton(6); // Second [E] press -> Bulk Dump standby ("Ebd")
+                    pumpBlocks(pMidi, 1);
+                    const auto eStby = pMidi.getUiSnapshot().panel.rightDisplay;
+                    pMidi.uiPressValueStep(+1); // Confirm Bulk Dump -> emits 12-frame SysEx on MIDI OUT & exits standby ("E 2")
+                    juce::AudioBuffer<float> dumpAudio(2, 512);
+                    juce::MidiBuffer dumpOut;
+                    pMidi.processBlock(dumpAudio, dumpOut);
+                    const int dumpFrames = dumpOut.getNumEvents();
+                    const auto eAfterDump = pMidi.getUiSnapshot().panel.rightDisplay;
+                    const uint8_t tempoAfter = pMidi.getUiSnapshot().panel.currentTempo;
+
+                    check(c0 == "c00" && c1 == "c99"
+                              && dCh1On == "d-1" && dCh1Off == "d 1" && dCh2On == "d-2"
+                              && eCh1 == "E 1" && eCh2 == "E 2" && eStby == "Ebd"
+                              && eAfterDump == "E 2" && dumpFrames == 12
+                              && tempoAfter == tempoInit,
+                          "PSS680-c13: Standalone [c]/[d]/[E] display & edit c00/c99, d-1/d 1/d-2, E 1/E 2/Ebd (12-frame MIDI OUT dump) without mutating Tempo");
+                }
+
+                // PSS680-c14: Unwired SONG MEMORY / CUSTOM DRUMMER buttons display visible status hint
+                {
+                    auto clickZone = [&](const std::string& zid) {
+                        const auto zr = ed->panel().hitZoneRect(zid);
+                        const auto pt = ed->panel().fromLogical(zr.getCentre());
+                        ed->panel().mouseDown(makeMouseEvent(ed->panel(), pt));
+                        ed->panel().mouseUp(makeMouseEvent(ed->panel(), pt));
+                        return ed->panel().activeStatusHint();
+                    };
+                    const auto hSmChord = clickZone("sm_chord_0");
+                    const auto hSmRec = clickZone("sm_rec");
+                    const auto hCdProg = clickZone("cd_prog");
+                    const auto hCdPlay = clickZone("cd_play");
+                    check(hSmChord.containsIgnoreCase("Song Memory")
+                              && hSmRec.containsIgnoreCase("Song Memory")
+                              && hCdProg.containsIgnoreCase("Custom Drummer")
+                              && hCdPlay.containsIgnoreCase("Custom Drummer"),
+                          "PSS680-c14: Clicking SONG MEMORY and CUSTOM DRUMMER buttons shows informative status hints");
+                }
+
+                // PSS680-c15: Comprehensive hover tooltips across faceplate & FM Editor Deck controls
+                {
+                    ed->setSize(OpenAmPss680Editor::kWidth, OpenAmPss680Editor::kExpandedH);
+                    ed->panel().setExpanded(true);
+                    const juce::Point<float> probePts[] = {
+                        ed->panel().volumeSliderRect().getCentre(),
+                        ed->panel().pitchWheelRect().getCentre(),
+                        ed->panel().modWheelRect().getCentre(),
+                        ed->panel().drumPadRect(0).getCentre(),
+                        ed->panel().drumSetRect(1).getCentre(),
+                        ed->panel().effectButtonRect(0).getCentre(),
+                        ed->panel().synthButtonRect(0).getCentre(),
+                        ed->panel().funcButtonRect(5).getCentre(),
+                        ed->panel().accompModeRect(1).getCentre(),
+                        ed->panel().hitZoneRect("sm_rec").getCentre(),
+                        ed->panel().hitZoneRect("cd_prog").getCentre(),
+                        ed->panel().hitZoneRect("top_bank").getCentre(),
+                        ed->panel().keyboardRect().getCentre(),
+                        ed->panel().editorDeck().controlSlots()[0].bounds.getCentre(),
+                    };
+                    bool allTipsNonEmpty = true;
+                    for (const auto& lp : probePts) {
+                        ed->panel().mouseMove(makeMouseEvent(ed->panel(), ed->panel().fromLogical(lp)));
+                        if (ed->panel().getTooltip().trim().isEmpty())
+                            allTipsNonEmpty = false;
+                    }
+                    check(allTipsNonEmpty,
+                          "PSS680-c15: Faceplate buttons, wheels, pads, keys, and FM Editor Deck controls populate hover tooltips");
+                }
+
+                // PSS680-c16: Host automation & MIDI CC updates immediately refresh hovered FM Editor Deck readout
+                {
+                    const auto& deckSlots = ed->panel().editorDeck().controlSlots();
+                    const auto mulIt = std::find_if(deckSlots.begin(), deckSlots.end(), [](const auto& sl) {
+                        return sl.paramId == pss680::ParamId::Op1Mul;
+                    });
+                    check(mulIt != deckSlots.end(), "Found Op1Mul knob slot on FM Editor Deck");
+                    if (mulIt != deckSlots.end()) {
+                        const auto slotPt = ed->panel().fromLogical(mulIt->bounds.getCentre());
+                        proc.uiSetParamValue(mulIt->paramId, 1.0f);
+                        ed->panel().refreshSnapshot();
+                        ed->panel().mouseMove(makeMouseEvent(ed->panel(), slotPt));
+                        const auto beforeAuto = ed->panel().activeHoverStatus();
+
+                        auto* mulParam = proc.apvts().getParameter(pss680::paramSpec(mulIt->paramId).apvtsId);
+                        mulParam->setValueNotifyingHost(mulParam->convertTo0to1(4.0f));
+                        ed->panel().refreshSnapshot();
+                        const auto afterAuto = ed->panel().activeHoverStatus();
+
+                        proc.midiCc().assignCc("op1_mul", 74);
+                        proc.midiCc().applyCc(74, 127); // -> x15
+                        ed->panel().refreshSnapshot();
+                        const auto afterCc = ed->panel().activeHoverStatus();
+                        proc.midiCc().assignCc("op1_mul", -1);
+                        proc.uiSetParamValue(mulIt->paramId, 1.0f);
+                        ed->panel().mouseExit(makeMouseEvent(ed->panel(), { -5.0f, -5.0f }));
+
+                        check(beforeAuto.contains("x1") && afterAuto.contains("x4")
+                                  && afterCc.contains("x15") && afterCc.contains("CC 74"),
+                              "PSS680-c16: Host automation and MIDI CC immediately refresh hovered FM Editor Deck readout");
+                    }
+                }
+
+                // ATC1-c11: Formatted text parameter parsing ("100%", "x0.5", "SIN^2", "-2 ST")
+                {
+                    const bool okVol = proc.midiCc().setParamFromText("master_volume", "100%");
+                    const bool okMul = proc.midiCc().setParamFromText("op1_mul", "x0.5");
+                    const bool okSin = proc.midiCc().setParamFromText("op1_sin", "SIN^2");
+                    const bool okPb  = proc.midiCc().setParamFromText("pitch_bend_range", "-2 ST");
+                    check(okVol && std::abs(proc.uiGetParamValue(pss680::ParamId::MasterVolume) - 1.0f) < 0.02f
+                              && okMul && int(std::lround(proc.uiGetParamValue(pss680::ParamId::Op1Mul))) == 0
+                              && okSin && int(std::lround(proc.uiGetParamValue(pss680::ParamId::Op1Sin))) == 1
+                              && okPb  && int(std::lround(proc.uiGetParamValue(pss680::ParamId::PitchBendRange))) == -2,
+                          "ATC1-c11: MidiCcMapping::setParamFromText parses formatted %, x0.5, waveform, and ST units");
+                    proc.uiSetParamValue(pss680::ParamId::MasterVolume, 0.90f);
+                    proc.uiSetParamValue(pss680::ParamId::Op1Mul, 1.0f);
+                    proc.uiSetParamValue(pss680::ParamId::Op1Sin, 0.0f);
+                    proc.uiSetParamValue(pss680::ParamId::PitchBendRange, 1.0f);
+                }
+
+                // Compact 720x360 overlay scaling, Esc dismissal, and MenuGuard right-click/Alt-click protection
+                {
+                    ed->panel().setExpanded(false);
+                    ed->setSize(720, 360);
+                    ed->setBrowserOverlayVisible(true);
+                    auto* br = ed->patchBrowserOverlay();
+                    const auto brFit = br ? ed->getLocalArea(br, br->getLocalBounds()) : juce::Rectangle<int>{};
+                    const bool browserFitsMin = br != nullptr && brFit.getRight() <= 720 && brFit.getBottom() <= 360;
+
+                    auto countProtectedButtons = [](juce::Component& root) {
+                        int tested = 0;
+                        int unwantedFires = 0;
+                        std::function<void(juce::Component&)> walk = [&](juce::Component& c) {
+                            if (auto* btn = dynamic_cast<juce::Button*>(&c)) {
+                                auto savedClick = btn->onClick;
+                                const bool savedToggle = btn->getToggleState();
+                                int fired = 0;
+                                btn->onClick = [&fired]() { ++fired; };
+                                auto* comp = static_cast<juce::Component*>(btn);
+                                const auto pt = btn->getLocalBounds().getCentre().toFloat();
+                                comp->mouseDown(makeMouseEvent(*comp, pt, juce::ModifierKeys::rightButtonModifier));
+                                comp->mouseUp(makeMouseEvent(*comp, pt, juce::ModifierKeys::rightButtonModifier));
+                                comp->mouseDown(makeMouseEvent(*comp, pt, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+                                comp->mouseUp(makeMouseEvent(*comp, pt, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+                                if (fired != 0 || btn->getToggleState() != savedToggle)
+                                    ++unwantedFires;
+                                btn->setToggleState(savedToggle, juce::dontSendNotification);
+                                btn->onClick = std::move(savedClick);
+                                ++tested;
+                            }
+                            for (int i = 0; i < c.getNumChildComponents(); ++i)
+                                walk(*c.getChildComponent(i));
+                        };
+                        walk(root);
+                        return std::pair<int, int>{ tested, unwantedFires };
+                    };
+
+                    const auto [brBtns, brFires] = br ? countProtectedButtons(*br) : std::pair<int, int>{ 0, 1 };
+                    const bool escClosesBrowser = ed->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))
+                                                  && ed->patchBrowserOverlay() == nullptr;
+
+                    ed->setSettingsOverlayVisible(true);
+                    auto* sd = ed->settingsDialogOverlay();
+                    const auto sdFit = sd ? ed->getLocalArea(sd, sd->getLocalBounds()) : juce::Rectangle<int>{};
+                    const bool settingsFitsMin = sd != nullptr && sdFit.getRight() <= 720 && sdFit.getBottom() <= 360;
+                    int sdBtns = 0;
+                    int sdFires = 0;
+                    if (sd != nullptr) {
+                        for (int t = 0; t < sd->numSettingsTabs(); ++t) {
+                            sd->setActiveSettingsTab(t);
+                            const auto [cnt, fires] = countProtectedButtons(*sd);
+                            sdBtns += cnt;
+                            sdFires += fires;
+                        }
+                        sd->setActiveSettingsTab(0);
+                    }
+                    const bool escClosesSettings = ed->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))
+                                                   && ed->settingsDialogOverlay() == nullptr;
+
+                    ed->setSize(OpenAmPss680Editor::kWidth, OpenAmPss680Editor::kCollapsedH);
+                    check(browserFitsMin && settingsFitsMin && escClosesBrowser && escClosesSettings,
+                          "PatchBrowser and ExtendedSettings overlays scale cleanly into 720x360 and dismiss on Escape");
+                    check(brBtns >= 35 && brFires == 0 && sdBtns >= 20 && sdFires == 0,
+                          "Right-click and Alt-click are suppressed across all PatchBrowser and ExtendedSettings buttons");
+                }
+            }
         }
 
         // 12. PopupMenu open + editor teardown safety (dismissAllActiveMenus() == false afterward)

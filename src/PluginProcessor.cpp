@@ -214,17 +214,60 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmPss680Processor::creat
         }
         if (sp.isFloat) {
             auto fmt = [id = sp.id](float v, int) { return juce::String(pss680::formatParamValue(id, v)); };
+            auto parseFloat = [lo = sp.minVal, hi = sp.maxVal](const juce::String& text) {
+                auto s = text.trim();
+                const bool hasPct = s.endsWithChar('%');
+                if (hasPct)
+                    s = s.dropLastCharacters(1).trim();
+                float v = s.getFloatValue();
+                if (hasPct || std::abs(v) > hi + 0.001f)
+                    v *= 0.01f;
+                return std::clamp(v, lo, hi);
+            };
             target.addChild(std::make_unique<juce::AudioParameterFloat>(
                 juce::ParameterID{ sp.apvtsId, 1 }, sp.name,
                 juce::NormalisableRange<float>(sp.minVal, sp.maxVal, sp.step), sp.defaultVal,
-                juce::AudioParameterFloatAttributes().withStringFromValueFunction(fmt)));
+                juce::AudioParameterFloatAttributes()
+                    .withStringFromValueFunction(fmt)
+                    .withValueFromStringFunction(parseFloat)));
             continue;
         }
         auto fmtInt = [id = sp.id](int v, int) { return juce::String(pss680::formatParamValue(id, float(v))); };
-        auto parseInt = [lo = int(std::lround(sp.minVal)), hi = int(std::lround(sp.maxVal))](const juce::String& text) {
+        auto parseInt = [id = sp.id, lo = int(std::lround(sp.minVal)), hi = int(std::lround(sp.maxVal))](const juce::String& text) {
             auto s = text.trim();
+            if (id == pss680::ParamId::Op1Mul || id == pss680::ParamId::Op2Mul) {
+                if (s.startsWithChar('x') || s.startsWithChar('X'))
+                    s = s.substring(1).trim();
+                if (s.startsWith("0.5") || s == ".5")
+                    return 0;
+            }
+            if (id == pss680::ParamId::Op1Sin || id == pss680::ParamId::Op2Sin) {
+                const auto u = s.toUpperCase();
+                if (u == "SINE") return 0;
+                if (u == "SIN^2" || u == "SIN2") return 1;
+                if (u == "HALF") return 2;
+                if (u == "HALF^2" || u == "HLF^2" || u == "HALF2") return 3;
+            }
+            if (id == pss680::ParamId::LfoWave) {
+                const auto u = s.toUpperCase();
+                if (u == "SAW") return 0;
+                if (u == "SQR" || u == "SQUARE") return 1;
+                if (u == "TRI" || u == "TRIANGLE") return 2;
+                if (u == "NOISE" || u == "NSE") return 3;
+            }
+            if (id == pss680::ParamId::DrumSet) {
+                auto u = s.toUpperCase();
+                if (u.startsWith("SET"))
+                    u = u.substring(3).trim();
+                if (u == "A") return 0;
+                if (u == "B") return 1;
+                if (u == "C") return 2;
+                if (u == "D") return 3;
+            }
             if (s.startsWith("+/-"))
                 s = s.substring(3).trim();
+            if (s.endsWithIgnoreCase("ST"))
+                s = s.dropLastCharacters(2).trim();
             return std::clamp(s.getIntValue(), lo, hi);
         };
         auto attrs = juce::AudioParameterIntAttributes().withStringFromValueFunction(fmtInt).withValueFromStringFunction(parseInt);
@@ -906,12 +949,23 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
             case UiCmd::Type::FuncBtn:
                 if (c.i1 == 5)
                     hwChannelFilterTouched_.store(true, std::memory_order_relaxed);
-                standaloneFm_.pressFuncButton(c.i1);
+                if (!c.standaloneApplied)
+                    standaloneFm_.pressFuncButton(c.i1);
                 if (board_.isLoaded()) board_.pressFuncButton(c.i1);
                 break;
             case UiCmd::Type::ValueStep:
-                if (!c.standaloneApplied)
+                if (!c.standaloneApplied) {
                     standaloneFm_.stepValue(c.i1);
+                    if (standaloneFm_.consumePendingBulkDump() && !board_.isLoaded()) {
+                        std::array<pss680::VoicePatch, 5> banks{};
+                        for (int b = 0; b < 5; ++b)
+                            banks[size_t(b)] = standaloneFm_.userBank(b);
+                        const auto dump = pss680::sysex::buildSyntheticBulkDump(banks);
+                        for (uint8_t b : dump)
+                            (void)standaloneMidiOutFifo_.push(b);
+                        setStatusTextLocked("Queued 12-frame PSS-680 Bulk Dump");
+                    }
+                }
                 if (board_.isLoaded()) board_.pressValueStep(c.i1);
                 break;
             case UiCmd::Type::PitchBend:
@@ -969,7 +1023,7 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                         banks[size_t(b)] = standaloneFm_.userBank(b);
                     const auto dump = pss680::sysex::buildSyntheticBulkDump(banks);
                     for (uint8_t b : dump)
-                        (void)sysexTxFifo_.push(b);
+                        (void)standaloneMidiOutFifo_.push(b);
                     setStatusTextLocked("Queued 12-frame PSS-680 Bulk Dump");
                 }
                 break;
@@ -1453,6 +1507,11 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     if (useHardwareRoms) {
         flushMidiOutLocked(midiMessages);
         midiOut_.endBlock(numSamples);
+    }
+    if (!useHardwareRoms) {
+        uint8_t outByte = 0;
+        while (standaloneMidiOutFifo_.pop(outByte))
+            midiOut_.pushByte(outByte, 0, midiMessages);
     }
 
     const auto t1 = std::chrono::steady_clock::now();
@@ -1982,21 +2041,27 @@ void OpenAmPss680Processor::uiPressSynthButton(int hwBtn0to5) {
 void OpenAmPss680Processor::uiPressFuncButton(int func0to6) {
     if (func0to6 == 5)
         hwChannelFilterTouched_.store(true, std::memory_order_relaxed);
-    UiCmd c; c.type = UiCmd::Type::FuncBtn; c.i1 = func0to6; enqueueCmd(c);
+    UiCmd c; c.type = UiCmd::Type::FuncBtn; c.i1 = func0to6;
     if (std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock); lock.owns_lock()) {
         standaloneFm_.pressFuncButton(func0to6);
+        c.standaloneApplied = true;
         publishSnapshotLocked();
     }
+    enqueueCmd(c);
 }
 void OpenAmPss680Processor::uiPressValueStep(int delta) {
     UiCmd c; c.type = UiCmd::Type::ValueStep; c.i1 = delta;
+    bool triggerDump = false;
     if (std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock); lock.owns_lock()) {
         standaloneFm_.stepValue(delta);
+        triggerDump = standaloneFm_.consumePendingBulkDump();
         c.standaloneApplied = true;
         syncApvtsFromVoicePatch(standaloneFm_.activePatch(), false);
         publishSnapshotLocked();
     }
     enqueueCmd(c);
+    if (triggerDump)
+        uiTriggerBulkDump();
     patchDirty_.store(true, std::memory_order_relaxed);
     pushUndoPoint("step");
 }

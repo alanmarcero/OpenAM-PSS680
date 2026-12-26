@@ -58,12 +58,14 @@ Pss680Panel::Pss680Panel(OpenAmPss680Processor& proc)
     editorDeck_.onRequestParamMenu = [this](pss680::ParamId id, juce::Rectangle<float> r) {
         showParamContextMenu(id, r);
     };
-    editorDeck_.onHoverChanged = [this](const juce::String& name, const juce::String& val, int cc, bool) {
+    editorDeck_.onHoverChanged = [this](const juce::String& name, const juce::String& val, int cc, bool locked) {
         juce::String next;
         if (name.isNotEmpty()) {
             next = name + ": " + val;
             if (cc >= 0)
                 next += "  [CC " + juce::String(cc) + "]";
+            if (locked)
+                next += "  [LOCKED]";
         }
         if (next != hoverStatusOverride_) {
             hoverStatusOverride_ = next;
@@ -119,9 +121,18 @@ void Pss680Panel::setQwertyCaptureEnabled(bool enabled) {
         releaseAllPerformanceInputs();
 }
 
+void Pss680Panel::showStatusHint(const juce::String& hint) {
+    statusHint_ = hint;
+    statusHintTicks_ = hint.isNotEmpty() ? 120 : 0;
+    if (hint.isNotEmpty())
+        proc_.uiSetStatusHint(hint.toRawUTF8());
+    triggerRepaint();
+}
+
 void Pss680Panel::refreshSnapshot() {
     snap_ = proc_.getUiSnapshot();
     lastVisualHash_ = computeVisualFingerprint(snap_);
+    refreshActiveHover();
     triggerRepaint();
 }
 
@@ -178,12 +189,15 @@ void Pss680Panel::rebuildLayout() {
     zones_.clear();
 
     // ---- Unified 34px Top Studio Utility Bar ----
-    auto addTopBtn = [&](juce::Rectangle<float> r, const std::string& id, std::function<void()> fn,
-                         bool isStep = false, int stepDelta = 0) {
+    auto addTopBtn = [&](juce::Rectangle<float> r, const std::string& id,
+                         const juce::String& statusLbl, const juce::String& tip,
+                         std::function<void()> fn, bool isStep = false, int stepDelta = 0) {
         HitZone z;
         z.rect = r;
         z.id = id;
         z.onClick = std::move(fn);
+        z.statusLabel = statusLbl;
+        z.tooltip = tip;
         z.isPatchStepBtn = isStep;
         z.stepDelta = stepDelta;
         zones_.push_back(std::move(z));
@@ -194,27 +208,62 @@ void Pss680Panel::rebuildLayout() {
     editorToggleRect_= { 1104.0f, 5.0f, 84.0f, 24.0f };
     meterRect_       = { 1330.0f, 6.0f, 98.0f, 22.0f };
 
-    addTopBtn(bankBtnRect_, "top_bank", [this] { showBankPopupMenu(); });
-    addTopBtn({ 300.0f, 5.0f, 24.0f, 24.0f }, "top_prev", [this] { proc_.uiStepPatch(-1); }, true, -1);
-    addTopBtn(patchBannerRect_, "top_browser", [this] { if (onOpenPatchBrowser) onOpenPatchBrowser(); });
-    addTopBtn({ 522.0f, 5.0f, 24.0f, 24.0f }, "top_next", [this] { proc_.uiStepPatch(+1); }, true, +1);
+    addTopBtn(bankBtnRect_, "top_bank", "Bank Select",
+              "Select active preset bank (Factory 100, open-web collections, or User Banks 1-5)",
+              [this] { showBankPopupMenu(); });
+    addTopBtn({ 300.0f, 5.0f, 24.0f, 24.0f }, "top_prev", "Prev Patch",
+              "Previous patch in active bank (hold to step rapidly)",
+              [this] { proc_.uiStepPatch(-1); }, true, -1);
+    addTopBtn(patchBannerRect_, "top_browser", "Patch Browser",
+              "Open Patch & Bank Browser (scroll wheel over banner steps patches)",
+              [this] { if (onOpenPatchBrowser) onOpenPatchBrowser(); });
+    addTopBtn({ 522.0f, 5.0f, 24.0f, 24.0f }, "top_next", "Next Patch",
+              "Next patch in active bank (hold to step rapidly)",
+              [this] { proc_.uiStepPatch(+1); }, true, +1);
 
-    addTopBtn({ 710.0f, 5.0f, 74.0f, 24.0f }, "top_load_rom", [this] { openRomChooser(); });
-    addTopBtn({ 788.0f, 5.0f, 58.0f, 24.0f }, "top_import",   [this] { openSysexLoader(); });
-    addTopBtn({ 850.0f, 5.0f, 48.0f, 24.0f }, "top_save",     [this] { openSysexSaver(); });
-    addTopBtn({ 902.0f, 5.0f, 48.0f, 24.0f }, "top_dump",     [this] { proc_.uiTriggerBulkDump(); });
-    addTopBtn({ 956.0f, 5.0f, 22.0f, 24.0f }, "top_ab_a",     [this] { proc_.selectAbSlot(0); });
-    addTopBtn({ 980.0f, 5.0f, 22.0f, 24.0f }, "top_ab_b",     [this] { proc_.selectAbSlot(1); });
-    addTopBtn({ 1004.0f, 5.0f, 32.0f, 24.0f }, "top_ab_cpy",  [this] { proc_.copyActiveAbSlot(); });
-    addTopBtn({ 1042.0f, 5.0f, 26.0f, 24.0f }, "top_undo",    [this] { proc_.performUndo(); });
-    addTopBtn({ 1070.0f, 5.0f, 28.0f, 24.0f }, "top_redo",    [this] { proc_.performRedo(); });
-    addTopBtn(editorToggleRect_, "top_editor", [this] {
-        setExpanded(!expanded_);
-        if (onToggleEditorExpanded)
-            onToggleEditorExpanded(expanded_);
-    });
-    addTopBtn({ 1194.0f, 5.0f, 68.0f, 24.0f }, "top_settings", [this] { if (onOpenSettings) onOpenSettings(); });
-    addTopBtn({ 1268.0f, 5.0f, 56.0f, 24.0f }, "top_panic",    [this] { releaseAllPerformanceInputs(); proc_.uiClearAllKeys(); });
+    addTopBtn({ 710.0f, 5.0f, 74.0f, 24.0f }, "top_load_rom", "Load ROM",
+              "Load optional PSS-680 XE416D00 + XE405B00 ROMs (.zip / .bin) for 65C02 Rhythm & PCM Drums",
+              [this] { openRomChooser(); });
+    addTopBtn({ 788.0f, 5.0f, 58.0f, 24.0f }, "top_import", "Import SysEx",
+              "Import PSS-680 Format 00H SysEx (.syx / .mid), .pss680patch, or Patch Pack (.zip)",
+              [this] { openSysexLoader(); });
+    addTopBtn({ 850.0f, 5.0f, 48.0f, 24.0f }, "top_save", "Save SysEx",
+              "Export active FM voice as 72-byte PSS-680 Format 00H SysEx (.syx)",
+              [this] { openSysexSaver(); });
+    addTopBtn({ 902.0f, 5.0f, 48.0f, 24.0f }, "top_dump", "Bulk Dump",
+              "Transmit 12-frame PSS-680 Custom Bank & Sequencer SysEx Bulk Dump to MIDI OUT",
+              [this] {
+                  proc_.uiTriggerBulkDump();
+                  showStatusHint("Queued PSS-680 SysEx Bulk Dump to MIDI OUT");
+              });
+    addTopBtn({ 956.0f, 5.0f, 22.0f, 24.0f }, "top_ab_a", "Compare A",
+              "Switch to A/B Compare Slot A",
+              [this] { proc_.selectAbSlot(0); });
+    addTopBtn({ 980.0f, 5.0f, 22.0f, 24.0f }, "top_ab_b", "Compare B",
+              "Switch to A/B Compare Slot B",
+              [this] { proc_.selectAbSlot(1); });
+    addTopBtn({ 1004.0f, 5.0f, 32.0f, 24.0f }, "top_ab_cpy", "Copy A/B",
+              "Copy active A/B Compare slot into the alternate slot",
+              [this] { proc_.copyActiveAbSlot(); });
+    addTopBtn({ 1042.0f, 5.0f, 26.0f, 24.0f }, "top_undo", "Undo",
+              "Undo last voice or effect edit (Cmd/Ctrl+Z)",
+              [this] { proc_.performUndo(); });
+    addTopBtn({ 1070.0f, 5.0f, 28.0f, 24.0f }, "top_redo", "Redo",
+              "Redo voice or effect edit (Cmd/Ctrl+Shift+Z)",
+              [this] { proc_.performRedo(); });
+    addTopBtn(editorToggleRect_, "top_editor", "FM Editor Deck",
+              "Expand or collapse the full 33-byte YM3420BF FM Parameter Editor Deck",
+              [this] {
+                  setExpanded(!expanded_);
+                  if (onToggleEditorExpanded)
+                      onToggleEditorExpanded(expanded_);
+              });
+    addTopBtn({ 1194.0f, 5.0f, 68.0f, 24.0f }, "top_settings", "Settings",
+              "Open Extended Settings (Audio, Safety Limiter, MIDI, Scale Lock, ROM & NVRAM)",
+              [this] { if (onOpenSettings) onOpenSettings(); });
+    addTopBtn({ 1268.0f, 5.0f, 56.0f, 24.0f }, "top_panic", "MIDI Panic",
+              "All Notes Off — silence all active voices and reset performance controllers (Esc)",
+              [this] { releaseAllPerformanceInputs(); proc_.uiClearAllKeys(); });
 
     // ---- Tier 1: Speakers + Reference Tables + Upper Control Deck ----
     leftSpeakerRect_  = {   20.0f, 50.0f, 182.0f, 304.0f };
@@ -229,90 +278,158 @@ void Pss680Panel::rebuildLayout() {
     volumeSliderRect_ = { 250.0f, 224.0f, 30.0f, 114.0f };
     displayWindowRect_= { 646.0f, 204.0f, 192.0f, 94.0f };
 
-    auto addBtn = [&](juce::Rectangle<float> r, const std::string& id, std::function<void()> fn,
+    auto addBtn = [&](juce::Rectangle<float> r, const std::string& id,
+                      const juce::String& statusLbl, const juce::String& tip,
+                      std::function<void()> fn,
                       bool hasMenu = false, pss680::ParamId menuId = pss680::ParamId::MasterVolume) {
         HitZone z;
         z.rect = r;
         z.id = id;
         z.onClick = std::move(fn);
+        z.statusLabel = statusLbl;
+        z.tooltip = tip;
         z.hasParamMenu = hasMenu;
         z.menuParamId = menuId;
         zones_.push_back(std::move(z));
     };
 
     // POWER slider click (warm reset in HW mode)
-    addBtn(powerSliderRect_, "power_sw", [this] { proc_.uiReboot(false); });
+    addBtn(powerSliderRect_, "power_sw", "Power Reset",
+           "Power Switch — Click to perform a warm reset (preserves Custom Banks 1-5)",
+           [this] { proc_.uiReboot(false); });
 
     // AUTO ACCOMPANIMENT (x = 290..404, y = 200..352)
     accompModeRects_[0] = { 296.0f, 236.0f, 46.0f, 18.0f }; // NORMAL
     accompModeRects_[2] = { 350.0f, 236.0f, 46.0f, 18.0f }; // FINGERED
     accompModeRects_[1] = { 296.0f, 268.0f, 46.0f, 18.0f }; // SINGLE FINGER
-    addBtn(accompModeRects_[0], "acc_norm", [this] { proc_.uiPressAccompMode(0); });
-    addBtn(accompModeRects_[1], "acc_sngl", [this] { proc_.uiPressAccompMode(1); });
-    addBtn(accompModeRects_[2], "acc_fngr", [this] { proc_.uiPressAccompMode(2); });
+    addBtn(accompModeRects_[0], "acc_norm", "Accomp: NORMAL",
+           "Auto Accompaniment: NORMAL — Full-range 61-key polyphonic keyboard play",
+           [this] { proc_.uiPressAccompMode(0); });
+    addBtn(accompModeRects_[1], "acc_sngl", "Accomp: SINGLE FINGER",
+           "Auto Accompaniment: SINGLE FINGER — 1-to-3 finger chord detection in C1-F#2 split",
+           [this] { proc_.uiPressAccompMode(1); });
+    addBtn(accompModeRects_[2], "acc_fngr", "Accomp: FINGERED",
+           "Auto Accompaniment: FINGERED — Full chord voicing detection in C1-F#2 split",
+           [this] { proc_.uiPressAccompMode(2); });
 
     orchBtnRects_[0] = { 296.0f, 304.0f, 46.0f, 16.0f }; // BASS
     orchBtnRects_[1] = { 350.0f, 304.0f, 46.0f, 16.0f }; // RHYTHM
     orchBtnRects_[2] = { 296.0f, 332.0f, 46.0f, 16.0f }; // CHORD
     orchBtnRects_[3] = { 350.0f, 332.0f, 46.0f, 16.0f }; // ORCHESTRA
-    for (int i = 0; i < 4; ++i)
-        addBtn(orchBtnRects_[size_t(i)], "orch_" + std::to_string(i), [this, i] { proc_.uiPressOrchMute(i); });
+    static constexpr const char* kOrchNames[4] = { "BASS", "RHYTHM", "CHORD", "ORCHESTRA" };
+    for (int i = 0; i < 4; ++i) {
+        const juce::String nm(kOrchNames[i]);
+        addBtn(orchBtnRects_[size_t(i)], "orch_" + std::to_string(i),
+               "Accomp Part: " + nm,
+               "Toggle Auto Accompaniment " + nm + " part on/off",
+               [this, i] { proc_.uiPressOrchMute(i); });
+    }
 
     // SONG MEMORY (x = 410..536, y = 200..352): CHORD 1..5, MELODY 1..5, RECORD
     for (int i = 0; i < 5; ++i) {
         const float by = 228.0f + float(i) * 24.5f;
+        const juce::String num(i + 1);
+        const juce::String chordHint = "Song Memory Chord " + num + " is not emulated (use DAW MIDI tracks)";
+        const juce::String melHint   = "Song Memory Melody " + num + " is not emulated (use DAW MIDI tracks)";
         addBtn({ 418.0f, by, 34.0f, 15.0f }, "sm_chord_" + std::to_string(i),
-               [this] { proc_.uiSetStatusHint("Song Memory Chord tracks require hardware sequencer"); });
+               "Song Memory Chord " + num + " (N/A)",
+               chordHint,
+               [this, chordHint] { showStatusHint(chordHint); });
         addBtn({ 464.0f, by, 34.0f, 15.0f }, "sm_mel_" + std::to_string(i),
-               [this] { proc_.uiSetStatusHint("Song Memory Melody tracks require hardware sequencer"); });
+               "Song Memory Melody " + num + " (N/A)",
+               melHint,
+               [this, melHint] { showStatusHint(melHint); });
     }
     addBtn({ 506.0f, 228.0f, 26.0f, 22.0f }, "sm_rec",
-           [this] { proc_.uiSetStatusHint("Song Memory Record requires hardware sequencer"); });
+           "Song Memory Record (N/A)",
+           "Song Memory Record is not emulated (record MIDI notes directly in your DAW)",
+           [this] { showStatusHint("Song Memory Record is not emulated (record MIDI in your DAW)"); });
 
     // EFFECT (x = 544..638, y = 200..352): 5 vertical + DUET beside VIBRATO
     static constexpr pss680::ParamId kFxParamIds[6] = {
         pss680::ParamId::FxVibrato, pss680::ParamId::FxSustain, pss680::ParamId::FxReverb,
         pss680::ParamId::FxPortamento, pss680::ParamId::FxChorus, pss680::ParamId::FxDuet
     };
+    static constexpr const char* kFxTips[6] = {
+        "Toggle Vibrato LFO pitch modulation (Right/Alt-click for Lock / CC / Value)",
+        "Toggle Sustain envelope release extension (Right/Alt-click for Lock / CC / Value)",
+        "Toggle Envelope-Generator Reverb tail (Right/Alt-click for Lock / CC / Value)",
+        "Toggle Portamento pitch glide between notes (Right/Alt-click for Lock / CC / Value)",
+        "Toggle BBD Stereo Chorus ensemble widener (Right/Alt-click for Lock / CC / Value)",
+        "Toggle Duet harmony voice doubling (Right/Alt-click for Lock / CC / Value)"
+    };
     for (int i = 0; i < 5; ++i) {
         effectBtnRects_[size_t(i)] = { 552.0f, 228.0f + float(i) * 24.5f, 36.0f, 15.0f };
-        addBtn(effectBtnRects_[size_t(i)], "fx_" + std::to_string(i), [this, i] { proc_.uiPressEffect(i); },
-               true, kFxParamIds[i]);
+        addBtn(effectBtnRects_[size_t(i)], "fx_" + std::to_string(i),
+               pss680::paramSpec(kFxParamIds[i]).name, kFxTips[i],
+               [this, i] { proc_.uiPressEffect(i); }, true, kFxParamIds[i]);
     }
     effectBtnRects_[5] = { 600.0f, 228.0f, 34.0f, 15.0f }; // DUET beside VIBRATO
-    addBtn(effectBtnRects_[5], "fx_5", [this] { proc_.uiPressEffect(5); }, true, kFxParamIds[5]);
+    addBtn(effectBtnRects_[5], "fx_5",
+           pss680::paramSpec(kFxParamIds[5]).name, kFxTips[5],
+           [this] { proc_.uiPressEffect(5); }, true, kFxParamIds[5]);
 
     // VALUE - / + directly below Display Window
-    addBtn({ 696.0f, 318.0f, 34.0f, 22.0f }, "val_minus", [this] { proc_.uiPressValueStep(-1); });
-    addBtn({ 754.0f, 318.0f, 34.0f, 22.0f }, "val_plus",  [this] { proc_.uiPressValueStep(+1); });
+    addBtn({ 696.0f, 318.0f, 34.0f, 22.0f }, "val_minus", "VALUE -",
+           "VALUE - : Decrement active Tempo, Digital Synth parameter [0-8], or Function/MIDI setting [9, a-E]",
+           [this] { proc_.uiPressValueStep(-1); });
+    addBtn({ 754.0f, 318.0f, 34.0f, 22.0f }, "val_plus", "VALUE +",
+           "VALUE + : Increment active Tempo, Digital Synth parameter [0-8], or Function/MIDI setting [9, a-E]",
+           [this] { proc_.uiPressValueStep(+1); });
 
     // VOICE / STYLE SELECT (x = 846..944): VOICE & STYLE top, 0 under VOICE, 1-9 in 3x3
-    addBtn({ 850.0f, 224.0f, 42.0f, 20.0f }, "sel_voice", [this] { proc_.uiPressVoiceMode(); });
-    addBtn({ 898.0f, 224.0f, 42.0f, 20.0f }, "sel_style", [this] { proc_.uiPressStyleMode(); });
-    addBtn({ 850.0f, 256.0f, 26.0f, 16.0f }, "kp_0", [this] { proc_.uiPressKeypadDigit(0); });
+    addBtn({ 850.0f, 224.0f, 42.0f, 20.0f }, "sel_voice", "Select: VOICE",
+           "VOICE Mode — Enter 2-digit voice number (00-99) on numeric keypad",
+           [this] { proc_.uiPressVoiceMode(); });
+    addBtn({ 898.0f, 224.0f, 42.0f, 20.0f }, "sel_style", "Select: STYLE",
+           "STYLE Mode — Enter 2-digit accompaniment style number (00-99) on numeric keypad",
+           [this] { proc_.uiPressStyleMode(); });
+    addBtn({ 850.0f, 256.0f, 26.0f, 16.0f }, "kp_0", "Keypad 0",
+           "Numeric Keypad 0 — Enter 2-digit Voice or Style number (00-99)",
+           [this] { proc_.uiPressKeypadDigit(0); });
     for (int d = 1; d <= 9; ++d) {
         const int row = (d - 1) / 3;
         const int col = (d - 1) % 3;
+        const juce::String dg(d);
         addBtn({ 850.0f + float(col) * 32.0f, 282.0f + float(row) * 24.0f, 26.0f, 16.0f },
-               "kp_" + std::to_string(d), [this, d] { proc_.uiPressKeypadDigit(d); });
+               "kp_" + std::to_string(d), "Keypad " + dg,
+               "Numeric Keypad " + dg + " — Enter 2-digit Voice or Style number (00-99)",
+               [this, d] { proc_.uiPressKeypadDigit(d); });
     }
 
     // DIGITAL SYNTHESIZER (x = 950..1098): BANK 1..5 vertical + STORE + 6 FM buttons (wired via visual->hw!)
     for (int b = 0; b < 5; ++b) {
+        const juce::String bn(b + 1);
         bankLedBtnRects_[size_t(b)] = { 958.0f, 228.0f + float(b) * 24.5f, 34.0f, 15.0f };
         addBtn(bankLedBtnRects_[size_t(b)], "bank_" + std::to_string(b + 1),
+               "Custom Bank " + bn,
+               "Recall Custom FM Voice Bank " + bn + " ('b" + bn + "')",
                [this, b] { proc_.uiSelectCustomBank(b + 1); });
     }
-    addBtn({ 1004.0f, 224.0f, 38.0f, 20.0f }, "synth_store",
+    addBtn({ 1004.0f, 224.0f, 38.0f, 20.0f }, "synth_store", "STORE Voice",
+           "STORE — Save current edited FM voice parameters into the active Custom Bank (1-5)",
            [this] { proc_.uiPressStoreToBank(snap_.activeEditBank + 1); });
 
     // 2 cols x 3 rows: visual 0..2 = Col 1 (AR, DR, FREQ), visual 3..5 = Col 2 (FB [6]->4, MOD [7]->5, TOT [8]->3)
+    static constexpr const char* kSynStatus[6] = {
+        "[0/1] ATTACK RATE", "[2/3] DECAY RATE", "[4/5] FREQUENCY",
+        "[6] F.B. LEVEL", "[7] MOD. LEVEL", "[8] TOTAL LEVEL"
+    };
+    static constexpr const char* kSynTips[6] = {
+        "Digital Synthesizer [0/1] ATTACK RATE (0-63) — Press repeatedly to toggle OP1 Modulator [0] / OP2 Carrier [1], then use VALUE -/+",
+        "Digital Synthesizer [2/3] DECAY RATE (0-63) — Press repeatedly to toggle OP1 Modulator [2] / OP2 Carrier [3], then use VALUE -/+",
+        "Digital Synthesizer [4/5] FREQUENCY MULTIPLIER (0-15) — Press repeatedly to toggle OP1 [4] / OP2 [5], then use VALUE -/+",
+        "Digital Synthesizer [6] OP1 FEEDBACK LEVEL (0-7) — Adjust with VALUE -/+",
+        "Digital Synthesizer [7] OP1 MODULATION LEVEL (0-99) — Adjust FM modulation index with VALUE -/+",
+        "Digital Synthesizer [8] OP2 CARRIER TOTAL LEVEL (0-99) — Adjust voice output level with VALUE -/+"
+    };
     for (int v = 0; v < 6; ++v) {
         const int col = v / 3;
         const int row = v % 3;
         const int hwIdx = pss680::visualSynthButtonToHardwareIdx(v);
         synthBtnRects_[size_t(v)] = { 1004.0f + float(col) * 48.0f, 264.0f + float(row) * 28.0f, 38.0f, 18.0f };
         addBtn(synthBtnRects_[size_t(v)], "synth_btn_" + std::to_string(v),
+               kSynStatus[v], kSynTips[v],
                [this, hwIdx] { proc_.uiPressSynthButton(hwIdx); });
     }
 
@@ -323,13 +440,35 @@ void Pss680Panel::rebuildLayout() {
     funcBtnRects_[3] = { 1112.0f, 320.0f, 44.0f, 18.0f }; // [b] MELODY VOL.
 
     // Col 2 (DEMO + MIDI): DEMO top (golden-yellow), then [c] MIDI MODE(4), [d] RX CH FILTER(5), [E] TX/DUMP(6)
-    addBtn({ 1172.0f, 222.0f, 46.0f, 20.0f }, "demo_btn", [this] { proc_.uiPressDemo(); });
+    addBtn({ 1172.0f, 222.0f, 46.0f, 20.0f }, "demo_btn", "DEMO Song",
+           "Start/Stop built-in PSS-680 Demo Song (requires PSS-680 ROMs via LOAD ROM)",
+           [this] {
+               proc_.uiPressDemo();
+               if (!snap_.romsLoaded)
+                   showStatusHint("Demo Song requires PSS-680 ROMs (click LOAD ROM)");
+           });
     funcBtnRects_[4] = { 1172.0f, 264.0f, 46.0f, 18.0f }; // [c] MIDI MODE
     funcBtnRects_[5] = { 1172.0f, 292.0f, 46.0f, 18.0f }; // [d] RECEIVE CH FILTER
     funcBtnRects_[6] = { 1172.0f, 320.0f, 46.0f, 18.0f }; // [E] TX CH / BULK DUMP
 
-    for (int f = 0; f < 7; ++f)
-        addBtn(funcBtnRects_[size_t(f)], "func_" + std::to_string(f), [this, f] { proc_.uiPressFuncButton(f); });
+    static constexpr const char* kFuncStatus[7] = {
+        "TEMPO", "[9] TRANSPOSE", "[a] TUNING", "[b] MELODY VOL.",
+        "[c] MIDI MODE", "[d] RX CH. FILTER", "[E] TX CH. / DUMP"
+    };
+    static constexpr const char* kFuncTips[7] = {
+        "TEMPO (10-240 BPM) — Select Tempo display, then adjust with VALUE -/+",
+        "Parameter [9] TRANSPOSE (-12 to +12 semitones) — Adjust with VALUE -/+",
+        "Parameter [a] TUNING (-16 to +16 fine pitch steps) — Adjust with VALUE -/+",
+        "Parameter [b] MELODY VOLUME (1-9) — Adjust with VALUE -/+",
+        "MIDI [c] MIDI MODE (c00 Normal / c99 Accomp Split Out) — Toggle with VALUE -/+",
+        "MIDI [d] RECEIVE CH. FILTER — Press repeatedly to step Ch 1-16; VALUE + enables ('-'), VALUE - mutes",
+        "MIDI [E] TRANSMIT CH. / BULK DUMP — VALUE -/+ sets Ch 1-16; press [E] again for 'Ebd' Bulk Dump standby (VALUE + sends)"
+    };
+    for (int f = 0; f < 7; ++f) {
+        addBtn(funcBtnRects_[size_t(f)], "func_" + std::to_string(f),
+               kFuncStatus[f], kFuncTips[f],
+               [this, f] { proc_.uiPressFuncButton(f); });
+    }
 
     // ---- Tier 2: Left-Cheek Pitch/Mod Wheel Bay + 61-Key Mini Keybed ----
     wheelBayRect_   = {  16.0f, 368.0f, 118.0f, 192.0f };
@@ -339,9 +478,13 @@ void Pss680Panel::rebuildLayout() {
 
     // ---- Tier 3: Lower-Front Apron (Custom Drummer + 13 Powder-Blue Pads + Percussion Set A-D) ----
     addBtn({ 28.0f, 594.0f, 62.0f, 22.0f }, "cd_prog",
-           [this] { proc_.uiSetStatusHint("Custom Drummer Prog/End requires hardware sequencer"); });
+           "Custom Drummer Prog/End (N/A)",
+           "Custom Drummer Prog/End is not emulated (trigger percussion via Hand Percussion pads or MIDI Ch 16)",
+           [this] { showStatusHint("Custom Drummer Prog/End is not emulated (trigger drums on MIDI Ch 16)"); });
     addBtn({ 102.0f, 594.0f, 62.0f, 22.0f }, "cd_play",
-           [this] { proc_.uiSetStatusHint("Custom Drummer Play requires hardware sequencer"); });
+           "Custom Drummer Play (N/A)",
+           "Custom Drummer Play is not emulated (use Hand Percussion pads or drag MID pattern clip to DAW)",
+           [this] { showStatusHint("Custom Drummer Play is not emulated (use Hand Percussion or MIDI Ch 16)"); });
 
     const float padY = 592.0f;
     const float padW = 70.0f;
@@ -349,13 +492,29 @@ void Pss680Panel::rebuildLayout() {
     const float padStep = 79.0f;
 
     // Left 5 RHYTHM CONTROL powder-blue pads (x = 200..590)
+    static constexpr const char* kRhyNames[5] = {
+        "START / STOP", "SYNCHRO START/END", "INTRO / FILL IN 1", "INTRO / FILL IN 2", "INTRO / FILL IN 3"
+    };
+    static constexpr const char* kRhyTips[5] = {
+        "Rhythm Control: START / STOP — Start or stop accompaniment rhythm (requires PSS-680 ROMs via LOAD ROM)",
+        "Rhythm Control: SYNCHRO START / ENDING — Arm rhythm to start on next accompaniment key, or trigger ending",
+        "Rhythm Control: INTRO / FILL IN 1 — Trigger rhythm intro or fill pattern 1",
+        "Rhythm Control: INTRO / FILL IN 2 — Trigger rhythm intro or fill pattern 2",
+        "Rhythm Control: INTRO / FILL IN 3 — Trigger rhythm intro or fill pattern 3"
+    };
     for (int i = 0; i < 5; ++i) {
         rhythmPadRects_[size_t(i)] = { 200.0f + float(i) * padStep, padY, padW, padH };
-        if (i == 0) addBtn(rhythmPadRects_[0], "rhy_start",  [this] { proc_.uiPressStartStop(); });
-        if (i == 1) addBtn(rhythmPadRects_[1], "rhy_sync",   [this] { proc_.uiPressSynchroStart(); });
-        if (i == 2) addBtn(rhythmPadRects_[2], "rhy_fill1",  [this] { proc_.uiPressFillIn(1); });
-        if (i == 3) addBtn(rhythmPadRects_[3], "rhy_fill2",  [this] { proc_.uiPressFillIn(2); });
-        if (i == 4) addBtn(rhythmPadRects_[4], "rhy_fill3",  [this] { proc_.uiPressFillIn(3); });
+        auto triggerRhy = [this, i] {
+            if (i == 0) proc_.uiPressStartStop();
+            if (i == 1) proc_.uiPressSynchroStart();
+            if (i >= 2) proc_.uiPressFillIn(i - 1);
+            if (!snap_.romsLoaded)
+                showStatusHint("Rhythm Styles require PSS-680 ROMs (click LOAD ROM)");
+        };
+        const std::string rid = (i == 0) ? "rhy_start"
+                              : (i == 1) ? "rhy_sync"
+                                         : ("rhy_fill" + std::to_string(i - 1));
+        addBtn(rhythmPadRects_[size_t(i)], rid, kRhyNames[i], kRhyTips[i], std::move(triggerRhy));
     }
 
     // Right 8 HAND PERCUSSION powder-blue pads (x = 616..1244)
@@ -363,12 +522,22 @@ void Pss680Panel::rebuildLayout() {
         handPercPadRects_[size_t(p)] = { 616.0f + float(p) * padStep, padY, padW, padH };
 
     // Far Right: PERCUSSION SET A / B / C / D stacked thin horizontal buttons + SYNCHRO BREAK
+    static constexpr const char* kSetNames[4] = { "Percussion SET A", "Percussion SET B", "Percussion SET C", "Percussion SET D" };
     for (int s = 0; s < 4; ++s) {
         percSetRects_[size_t(s)] = { 1340.0f, 592.0f + float(s) * 16.5f, 74.0f, 13.5f };
         addBtn(percSetRects_[size_t(s)], "perc_set_" + std::to_string(s),
+               kSetNames[s],
+               juce::String(kSetNames[s]) + " — Switch the 8 Hand Percussion pads to bank " + juce::String::charToString('A' + s)
+                   + " (Right/Alt-click for Lock / CC / Value)",
                [this, s] { proc_.uiSelectDrumSet(s); }, true, pss680::ParamId::DrumSet);
     }
-    addBtn({ 1272.0f, 626.0f, 58.0f, 24.0f }, "synchro_brk", [this] { proc_.uiPressSynchroBreak(); });
+    addBtn({ 1272.0f, 626.0f, 58.0f, 24.0f }, "synchro_brk", "SYNCHRO BREAK",
+           "Rhythm Control: SYNCHRO BREAK — Toggle synchro break mode for accompaniment fills",
+           [this] {
+               proc_.uiPressSynchroBreak();
+               if (!snap_.romsLoaded)
+                   showStatusHint("Synchro Break requires PSS-680 ROMs (click LOAD ROM)");
+           });
 }
 
 void Pss680Panel::ensureStaticBackground(float physicalScale) {
@@ -732,16 +901,22 @@ void Pss680Panel::paintTopUtilityBar(juce::Graphics& g, const OpenAmPss680Proces
 
     // Compact status / live hover telemetry pill
     const juce::Rectangle<float> stPill(552.0f, 5.0f, 152.0f, 24.0f);
+    const bool showHintInPill = hoverStatusOverride_.isEmpty() && !injectedMode_ && statusHint_.isNotEmpty();
     g.setColour(juce::Colour(0xFF101318));
     g.fillRoundedRectangle(stPill, 4.0f);
-    g.setColour(juce::Colour(0xFF282E3A));
+    g.setColour(showHintInPill ? pal::kSilkGold.withAlpha(0.75f) : juce::Colour(0xFF282E3A));
     g.drawRoundedRectangle(stPill, 4.0f, 1.0f);
     if (hoverStatusOverride_.isNotEmpty()) {
         g.setColour(pal::kSilkGold);
         g.setFont(res_.mono(10.0f));
         g.drawText(hoverStatusOverride_, stPill.reduced(5.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
     }
-    if (hoverStatusOverride_.isEmpty()) {
+    if (showHintInPill) {
+        g.setColour(pal::kSilkGold);
+        g.setFont(res_.condensedBold(10.0f));
+        g.drawText(statusHint_, stPill.reduced(5.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+    }
+    if (hoverStatusOverride_.isEmpty() && !showHintInPill) {
         g.setColour(s.romsLoaded ? juce::Colour(0xFF56D996) : pal::kSilkBlue);
         g.fillEllipse(stPill.getX() + 7.0f, stPill.getCentreY() - 3.0f, 6.0f, 6.0f);
         g.setColour(pal::kSilkWhite);
@@ -905,7 +1080,7 @@ void Pss680Panel::paintUpperDeckDynamic(juce::Graphics& g, const OpenAmPss680Pro
     drawVerticalSlider(g, volumeSliderRect_, volNorm, pal::kSilkWhite, hoveredVolume_ || draggingVolume_);
 
     // 2. AUTO ACCOMPANIMENT buttons + 7 red bloom LEDs
-    static constexpr const char* kAccLbls[3] = { "NORMAL", "SINGLE", "FINGER" };
+    static constexpr const char* kAccLbls[3] = { "NORMAL", "SINGLE FINGER", "FINGERED" };
     const bool accLeds[3] = {
         (s.panel.seqLeds & 0x20u) != 0,
         (s.panel.seqLeds & 0x80u) != 0,
@@ -916,9 +1091,10 @@ void Pss680Panel::paintUpperDeckDynamic(juce::Graphics& g, const OpenAmPss680Pro
         const std::string id = (i == 0) ? "acc_norm" : (i == 1) ? "acc_sngl" : "acc_fngr";
         drawElastomerButton(g, r, pal::kCapGrey, pressedZoneId_ == id, hoveredZoneId_ == id);
         drawRedBloomLed(g, { r.getX() + 6.0f, r.getY() - 5.5f }, 2.6f, accLeds[i]);
+        const int lblW = (i == 1) ? 88 : int(r.getWidth() - 4.0f);
         g.setColour(pal::kSilkWhite);
         g.setFont(res_.condensedBold(7.2f));
-        g.drawText(kAccLbls[i], int(r.getX() + 11.0f), int(r.getY() - 10.5f), int(r.getWidth() - 10.0f), 9,
+        g.drawText(kAccLbls[i], int(r.getX() + 11.0f), int(r.getY() - 10.5f), lblW, 9,
                    juce::Justification::centredLeft, false);
     }
 
@@ -1260,6 +1436,20 @@ void Pss680Panel::paint(juce::Graphics& g) {
 
     if (expanded_)
         editorDeck_.paint(g, s);
+
+    if (!injectedMode_ && statusHint_.isNotEmpty() && statusHintTicks_ > 0) {
+        const float alpha = std::clamp(float(statusHintTicks_) / 20.0f, 0.0f, 1.0f);
+        const juce::Rectangle<float> toast(430.0f, 38.0f, 580.0f, 22.0f);
+        g.setColour(juce::Colour(0xEE101319).withMultipliedAlpha(alpha));
+        g.fillRoundedRectangle(toast, 4.5f);
+        g.setColour(pal::kSilkGold.withAlpha(0.85f * alpha));
+        g.drawRoundedRectangle(toast, 4.5f, 1.2f);
+        g.fillEllipse(toast.getX() + 9.0f, toast.getCentreY() - 3.0f, 6.0f, 6.0f);
+        g.setColour(pal::kSilkWhite.withAlpha(alpha));
+        g.setFont(res_.semiCondensedBold(11.0f));
+        g.drawText(statusHint_, toast.withTrimmedLeft(22.0f).withTrimmedRight(8.0f).toNearestInt(),
+                   juce::Justification::centredLeft, true);
+    }
 }
 
 int Pss680Panel::hitTestKeyboard(juce::Point<float> pt) const {
@@ -1315,6 +1505,7 @@ void Pss680Panel::showBankPopupMenu() {
     juce::Component::SafePointer<Pss680Panel> safe(this);
     menu.showMenuAsync(
         juce::PopupMenu::Options()
+            .withTargetComponent(this)
             .withTargetScreenArea(logicalToScreenRect(bankBtnRect_))
             .withDeletionCheck(*this),
         [safe](int choice) {
@@ -1447,6 +1638,8 @@ void Pss680Panel::mouseDown(const juce::MouseEvent& e) {
         }
         if (z.onClick)
             z.onClick();
+        if (mouseInside_)
+            updateFaceplateHover(pt);
         triggerRepaint();
         return;
     }
@@ -1468,6 +1661,7 @@ void Pss680Panel::mouseDrag(const juce::MouseEvent& e) {
         const float scale = e.mods.isShiftDown() ? (0.22f / 110.0f) : (1.0f / 110.0f);
         dragAccumVal_ = std::clamp(dragAccumVal_ + dy * scale * 1.5f, 0.0f, 1.5f);
         proc_.uiSetParamValue(pss680::ParamId::MasterVolume, dragAccumVal_);
+        updateFaceplateHover(volumeSliderRect_.getCentre());
         triggerRepaint();
         return;
     }
@@ -1478,6 +1672,7 @@ void Pss680Panel::mouseDrag(const juce::MouseEvent& e) {
         dragAccumVal_ = std::clamp(dragAccumVal_ + dy * scale, -1.0f, 1.0f);
         proc_.uiSetPitchBend(dragAccumVal_);
         snap_.pitchBend = dragAccumVal_;
+        updateFaceplateHover(pitchWheelRect_.getCentre());
         triggerRepaint();
         return;
     }
@@ -1488,6 +1683,7 @@ void Pss680Panel::mouseDrag(const juce::MouseEvent& e) {
         dragAccumVal_ = std::clamp(dragAccumVal_ + dy * scale, 0.0f, 1.0f);
         proc_.uiSetModWheel(dragAccumVal_);
         snap_.modWheel = dragAccumVal_;
+        updateFaceplateHover(modWheelRect_.getCentre());
         triggerRepaint();
         return;
     }
@@ -1579,37 +1775,183 @@ void Pss680Panel::mouseDoubleClick(const juce::MouseEvent& e) {
     }
 }
 
-void Pss680Panel::mouseMove(const juce::MouseEvent& e) {
-    const auto pt = toLogical(e.position);
-
-    bool changed = false;
-    if (expanded_ && pt.y >= float(kCollapsedH)) {
-        changed = editorDeck_.handleMouseMove(pt);
+void Pss680Panel::describeZoneHover(const HitZone& z, juce::String& outStatus, juce::String& outTooltip) const {
+    outStatus = z.statusLabel;
+    outTooltip = z.tooltip;
+    if (z.hasParamMenu) {
+        const auto& sp = pss680::paramSpec(z.menuParamId);
+        const juce::String valTxt(pss680::formatParamValue(z.menuParamId, proc_.uiGetParamValue(z.menuParamId)));
+        outStatus = juce::String(sp.name) + ": " + valTxt;
+        const int cc = proc_.midiCc().assignment(sp.apvtsId);
+        if (cc >= 0)
+            outStatus += " [CC " + juce::String(cc) + "]";
+        if (proc_.midiCc().isLocked(sp.apvtsId))
+            outStatus += " [LOCKED]";
+        outTooltip = outStatus + " — " + z.tooltip;
+        return;
     }
-    if (!expanded_ || pt.y < float(kCollapsedH)) {
-        if (editorDeck_.hoveredSlotIndex() >= 0) {
-            editorDeck_.clearHover();
-            changed = true;
+    if (z.id == "top_bank") {
+        outStatus = "Bank: " + juce::String(proc_.bankName(snap_.activeBankIdx));
+        outTooltip = outStatus + " — " + z.tooltip;
+        return;
+    }
+    if (z.id == "top_browser") {
+        const juce::String nm(snap_.patchDisplayName.empty() ? "00 Synth Brass" : snap_.patchDisplayName);
+        outStatus = "Patch: " + nm;
+        outTooltip = outStatus + " — " + z.tooltip;
+        return;
+    }
+}
+
+bool Pss680Panel::updateFaceplateHover(juce::Point<float> pt) {
+    juce::String nextStatus;
+    juce::String nextTip;
+
+    if (volumeSliderRect_.expanded(4.0f).contains(pt)) {
+        const auto& sp = pss680::paramSpec(pss680::ParamId::MasterVolume);
+        const juce::String valTxt(pss680::formatParamValue(pss680::ParamId::MasterVolume,
+                                                           proc_.uiGetParamValue(pss680::ParamId::MasterVolume)));
+        nextStatus = "Master Volume: " + valTxt;
+        const int cc = proc_.midiCc().assignment(sp.apvtsId);
+        if (cc >= 0)
+            nextStatus += " [CC " + juce::String(cc) + "]";
+        if (proc_.midiCc().isLocked(sp.apvtsId))
+            nextStatus += " [LOCKED]";
+        nextTip = nextStatus + " — Drag or scroll to adjust; double-click for 90%; Right/Alt-click for Lock / CC / Value";
+    }
+    if (nextTip.isEmpty() && pitchWheelRect_.expanded(4.0f).contains(pt)) {
+        char pbBuf[32]{};
+        std::snprintf(pbBuf, sizeof(pbBuf), "%+.2f", double(snap_.pitchBend));
+        const juce::String rngTxt(pss680::formatParamValue(pss680::ParamId::PitchBendRange,
+                                                           proc_.uiGetParamValue(pss680::ParamId::PitchBendRange)));
+        nextStatus = "Pitch Bend: " + juce::String(pbBuf) + " (" + rngTxt + ")";
+        nextTip = nextStatus + " — Drag vertically to bend pitch (Shift for fine); springs back to center on release";
+    }
+    if (nextTip.isEmpty() && modWheelRect_.expanded(4.0f).contains(pt)) {
+        const int pct = int(std::lround(snap_.modWheel * 100.0f));
+        nextStatus = "Mod Wheel: " + juce::String(pct) + "%";
+        nextTip = nextStatus + " (CC 1) — Drag or scroll to adjust vibrato modulation depth; double-click to reset to 0%";
+    }
+    if (nextTip.isEmpty() && hoveredDrumPad_ >= 0 && hoveredDrumPad_ < 8) {
+        const int setIdx = std::clamp(int(snap_.panel.drumPadSet), 0, 3);
+        const char setCh = char('A' + setIdx);
+        const juce::String drumNm(pss680::drumPadName(setIdx, hoveredDrumPad_));
+        nextStatus = "Pad " + juce::String(hoveredDrumPad_ + 1) + " (Set " + juce::String::charToString(setCh) + "): " + drumNm;
+        nextTip = nextStatus + " — Click to play percussion (vertical click position controls velocity)";
+    }
+    if (nextTip.isEmpty() && !hoveredZoneId_.empty()) {
+        for (const auto& z : zones_) {
+            if (z.id == hoveredZoneId_) {
+                describeZoneHover(z, nextStatus, nextTip);
+                break;
+            }
+        }
+    }
+    if (nextTip.isEmpty() && voiceTableRect_.contains(pt)) {
+        const float colW = voiceTableRect_.getWidth() / 5.0f;
+        const float rowH = (voiceTableRect_.getHeight() - 15.0f) / 20.0f;
+        const int col = std::clamp(int((pt.x - voiceTableRect_.getX()) / colW), 0, 4);
+        const int row = std::clamp(int((pt.y - (voiceTableRect_.getY() + 14.0f)) / rowH), 0, 19);
+        const int vIdx = std::clamp(col * 20 + row, 0, 99);
+        char num[8]{};
+        std::snprintf(num, sizeof(num), "%02d", vIdx);
+        nextStatus = "Voice " + juce::String(num) + ": " + juce::String(pss680::voiceName(vIdx));
+        nextTip = nextStatus + " — Click table entry to select factory FM voice";
+    }
+    if (nextTip.isEmpty() && styleTableRect_.contains(pt)) {
+        const float colW = styleTableRect_.getWidth() / 5.0f;
+        const float rowH = (styleTableRect_.getHeight() - 15.0f) / 20.0f;
+        const int col = std::clamp(int((pt.x - styleTableRect_.getX()) / colW), 0, 4);
+        const int row = std::clamp(int((pt.y - (styleTableRect_.getY() + 14.0f)) / rowH), 0, 19);
+        const int sIdx = std::clamp(col * 20 + row, 0, 99);
+        char num[8]{};
+        std::snprintf(num, sizeof(num), "%02d", sIdx);
+        nextStatus = "Style " + juce::String(num) + ": " + juce::String(pss680::styleName(sIdx));
+        nextTip = nextStatus + " — Click table entry to select accompaniment rhythm style";
+    }
+    if (nextTip.isEmpty() && displayWindowRect_.contains(pt)) {
+        nextStatus = "LED: " + juce::String(snap_.panel.leftDisplay) + " | " + juce::String(snap_.panel.rightDisplay);
+        nextTip = "5-Digit 7-Segment LED Display — Left: active Voice/Style (00-99 or b1-b5); Right: Tempo or Parameter & Value";
+    }
+    if (nextTip.isEmpty() && fmDiagramRect_.contains(pt)) {
+        nextStatus = "2-Op YM3420BF FM Signal Flow";
+        nextTip = "2-Operator YM3420BF FM Flowchart — OP1 Modulator ([6] Feedback, [7] Mod Level) modulates OP2 Carrier ([8] Total Level)";
+    }
+    if (nextTip.isEmpty() && midiChartRect_.contains(pt)) {
+        nextStatus = "PSS-680 MIDI Channel Map";
+        nextTip = "PSS-680 Multi-Channel MIDI Output Map — Manual/Melody Ch 1-16, Chord Ch 11, Orch 1-3 Ch 12-14, Bass Ch 15, Rhythm Ch 16";
+    }
+    if (nextTip.isEmpty() && meterRect_.contains(pt)) {
+        nextStatus = "Stereo Output Peak Meter";
+        nextTip = "12-Segment Stereo Output Peak Meter (L / R)";
+    }
+    if (nextTip.isEmpty() && keyboardRect_.contains(pt)) {
+        const int k = hitTestKeyboard(pt);
+        if (k >= 0) {
+            static constexpr const char* kNotes[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            const int midiNote = 36 + k;
+            const juce::String noteName = juce::String(kNotes[k % 12]) + juce::String(1 + k / 12);
+            const juce::String zone = (k <= 18) ? "Auto Accompaniment Split (C1-F#2)" : "Melody Section (G2-C6)";
+            nextStatus = "Key " + noteName + " (MIDI " + juce::String(midiNote) + ")";
+            nextTip = nextStatus + " — " + zone + "; click or drag glissando (vertical position sets velocity)";
         }
     }
 
-    const bool nextVol = volumeSliderRect_.expanded(4.0f).contains(pt);
-    const bool nextPb  = pitchWheelRect_.expanded(4.0f).contains(pt);
-    const bool nextMod = modWheelRect_.expanded(4.0f).contains(pt);
+    setTooltip(nextTip);
+    if (nextStatus == hoverStatusOverride_)
+        return false;
+    hoverStatusOverride_ = nextStatus;
+    return true;
+}
+
+void Pss680Panel::refreshActiveHover() {
+    if (!mouseInside_)
+        return;
+    if (expanded_ && lastMouseLogical_.y >= float(kCollapsedH)) {
+        editorDeck_.refreshHover();
+        setTooltip(editorDeck_.tooltipForSlot(editorDeck_.hoveredSlotIndex()));
+        return;
+    }
+    updateFaceplateHover(lastMouseLogical_);
+}
+
+void Pss680Panel::mouseMove(const juce::MouseEvent& e) {
+    const auto pt = toLogical(e.position);
+    lastMouseLogical_ = pt;
+    mouseInside_ = true;
+
+    bool changed = false;
+    const bool inDeck = expanded_ && pt.y >= float(kCollapsedH);
+    if (inDeck) {
+        changed = editorDeck_.handleMouseMove(pt);
+        setTooltip(editorDeck_.tooltipForSlot(editorDeck_.hoveredSlotIndex()));
+    }
+    if (!inDeck && editorDeck_.hoveredSlotIndex() >= 0) {
+        editorDeck_.clearHover();
+        changed = true;
+    }
+
+    const bool nextVol = !inDeck && volumeSliderRect_.expanded(4.0f).contains(pt);
+    const bool nextPb  = !inDeck && pitchWheelRect_.expanded(4.0f).contains(pt);
+    const bool nextMod = !inDeck && modWheelRect_.expanded(4.0f).contains(pt);
 
     int nextPad = -1;
-    for (int p = 0; p < 8; ++p) {
-        if (handPercPadRects_[size_t(p)].contains(pt)) {
-            nextPad = p;
-            break;
+    if (!inDeck) {
+        for (int p = 0; p < 8; ++p) {
+            if (handPercPadRects_[size_t(p)].contains(pt)) {
+                nextPad = p;
+                break;
+            }
         }
     }
 
     std::string nextZone;
-    for (const auto& z : zones_) {
-        if (z.rect.contains(pt)) {
-            nextZone = z.id;
-            break;
+    if (!inDeck) {
+        for (const auto& z : zones_) {
+            if (z.rect.contains(pt)) {
+                nextZone = z.id;
+                break;
+            }
         }
     }
 
@@ -1623,11 +1965,16 @@ void Pss680Panel::mouseMove(const juce::MouseEvent& e) {
         changed = true;
     }
 
+    if (!inDeck && updateFaceplateHover(pt))
+        changed = true;
+
     if (changed)
         triggerRepaint();
 }
 
 void Pss680Panel::mouseExit(const juce::MouseEvent& /*e*/) {
+    mouseInside_ = false;
+    setTooltip({});
     bool changed = false;
     if (editorDeck_.hoveredSlotIndex() >= 0) {
         editorDeck_.clearHover();
@@ -1664,6 +2011,7 @@ void Pss680Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhe
         const float next = std::clamp(snap_.modWheel + dir * step, 0.0f, 1.0f);
         proc_.uiSetModWheel(next);
         snap_.modWheel = next;
+        updateFaceplateHover(pt);
         triggerRepaint();
         return;
     }
@@ -1677,6 +2025,7 @@ void Pss680Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhe
         proc_.uiBeginParamGesture("master_volume");
         proc_.uiSetParamValue(pss680::ParamId::MasterVolume, std::clamp(cur + dir * step, 0.0f, 1.5f));
         proc_.uiEndParamGesture("master_volume");
+        updateFaceplateHover(pt);
         triggerRepaint();
         return;
     }
@@ -1806,10 +2155,8 @@ uint64_t Pss680Panel::computeVisualFingerprint(const OpenAmPss680Processor::UiSn
     for (char c : s.patchDisplayName)
         h = hashMix(h, uint64_t(static_cast<unsigned char>(c)));
     h = hashMix(h, uint64_t(s.activeEditBank));
-    h = hashMix(h, uint64_t(std::lround(proc_.uiGetParamValue(pss680::ParamId::FmLevel) * 1000.0f)));
-    h = hashMix(h, uint64_t(std::lround(proc_.uiGetParamValue(pss680::ParamId::DrumLevel) * 1000.0f)));
-    h = hashMix(h, uint64_t(std::lround(proc_.uiGetParamValue(pss680::ParamId::PortamentoSpeed) * 10.0f)));
-    h = hashMix(h, uint64_t(proc_.uiGetParamValue(pss680::ParamId::AnalogLpf) >= 0.5f ? 1 : 0));
+    for (const auto& sp : pss680::kParamSpecs)
+        h = hashMix(h, uint64_t(std::lround(proc_.uiGetParamValue(sp.id) * 1000.0f) + 100000));
     h = hashMix(h, uint64_t(proc_.midiCc().revision()));
     h = hashMix(h, uint64_t(proc_.isPatchDirty() ? 1 : 0));
     h = hashMix(h, uint64_t(proc_.abActiveSlot()));
@@ -1825,15 +2172,29 @@ void Pss680Panel::timerCallback() {
             proc_.uiStepPatch(stepHoldDelta_);
     }
 
+    bool toastChanged = false;
+    if (statusHintTicks_ > 0) {
+        --statusHintTicks_;
+        if (statusHintTicks_ == 0) {
+            statusHint_.clear();
+            toastChanged = true;
+        }
+        if (statusHintTicks_ < 20)
+            toastChanged = true;
+    }
+
     if (injectedMode_)
         return;
 
     const auto next = proc_.getUiSnapshot();
     const uint64_t hash = computeVisualFingerprint(next);
-    if (hash == lastVisualHash_)
+    if (hash == lastVisualHash_ && !toastChanged) {
+        refreshActiveHover();
         return;
+    }
     snap_ = next;
     lastVisualHash_ = hash;
+    refreshActiveHover();
     triggerRepaint();
 }
 
@@ -1907,6 +2268,18 @@ juce::Rectangle<float> Pss680Panel::funcButtonRect(int func0to6) const noexcept 
     return funcBtnRects_[static_cast<size_t>(std::clamp(func0to6, 0, 6))];
 }
 
+juce::Rectangle<float> Pss680Panel::accompModeRect(int idx0to2) const noexcept {
+    return accompModeRects_[static_cast<size_t>(std::clamp(idx0to2, 0, 2))];
+}
+
+juce::Rectangle<float> Pss680Panel::hitZoneRect(const std::string& id) const noexcept {
+    for (const auto& z : zones_) {
+        if (z.id == id)
+            return z.rect;
+    }
+    return {};
+}
+
 std::vector<Pss680Panel::NamedBox> Pss680Panel::collectLayoutBoxes() const {
     std::vector<NamedBox> out;
     out.push_back({ leftSpeakerRect_, "left_speaker" });
@@ -1950,6 +2323,9 @@ std::vector<Pss680Panel::LabelFitItem> Pss680Panel::collectLabelFitItems() const
     items.push_back({ "RHYTHM CONTROL", res_.condensedBold(10.0f), 386.0f, "apron_rhy" });
     items.push_back({ "HAND PERCUSSION", res_.condensedBold(10.0f), 624.0f, "apron_perc" });
     items.push_back({ "AUTO ACCOMPANIMENT", res_.condensedBold(9.5f), 112.0f, "sec_accomp" });
+    items.push_back({ "NORMAL", res_.condensedBold(7.2f), 42.0f, "acc_norm_lbl" });
+    items.push_back({ "SINGLE FINGER", res_.condensedBold(7.2f), 88.0f, "acc_sngl_lbl" });
+    items.push_back({ "FINGERED", res_.condensedBold(7.2f), 42.0f, "acc_fngr_lbl" });
     items.push_back({ "DIGITAL SYNTHESIZER", res_.condensedBold(9.5f), 148.0f, "sec_synth" });
     if (expanded_) {
         for (const auto& sl : editorDeck_.controlSlots()) {

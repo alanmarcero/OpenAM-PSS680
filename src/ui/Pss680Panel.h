@@ -16,6 +16,7 @@ namespace pss680ui {
 // Picture-esque 1988 PSS-680 hardware faceplate + unified 34px utility bar
 // + left-cheek Pitch/Mod wheels + 61 mini keys + 13 powder-blue apron pads + collapsible FM Editor Deck.
 class Pss680Panel : public juce::Component,
+                    public juce::SettableTooltipClient,
                     private juce::Timer {
 public:
     static constexpr int kLogicalW   = 1440;
@@ -85,6 +86,11 @@ public:
     juce::Rectangle<float> effectButtonRect(int eff0to5) const noexcept;
     juce::Rectangle<float> synthButtonRect(int visual0to5) const noexcept;
     juce::Rectangle<float> funcButtonRect(int func0to6) const noexcept;
+    juce::Rectangle<float> accompModeRect(int idx0to2) const noexcept;
+    juce::Rectangle<float> hitZoneRect(const std::string& id) const noexcept;
+    juce::String activeHoverStatus() const noexcept { return hoverStatusOverride_; }
+    juce::String activeStatusHint() const noexcept { return statusHint_; }
+    void showStatusHint(const juce::String& hint);
     std::vector<NamedBox> collectLayoutBoxes() const;
     std::vector<LabelFitItem> collectLabelFitItems() const;
     int hitTestKeyboardForTest(juce::Point<float> logicalPt) const { return hitTestKeyboard(logicalPt); }
@@ -101,6 +107,8 @@ private:
         juce::Rectangle<float> rect;
         std::string id;
         std::function<void()> onClick;
+        juce::String statusLabel;
+        juce::String tooltip;
         bool hasParamMenu = false;
         pss680::ParamId menuParamId = pss680::ParamId::MasterVolume;
         bool isPatchStepBtn = false;
@@ -126,6 +134,9 @@ private:
     void openSysexLoader();
     void openSysexSaver();
     void updateDragExportChildBounds();
+    void describeZoneHover(const HitZone& z, juce::String& outStatus, juce::String& outTooltip) const;
+    bool updateFaceplateHover(juce::Point<float> logicalPt);
+    void refreshActiveHover();
     uint64_t computeVisualFingerprint(const OpenAmPss680Processor::UiSnapshot& s) const noexcept;
     void triggerRepaint();
 
@@ -200,6 +211,10 @@ private:
     uint64_t lastVisualHash_ = 0;
 
     juce::String hoverStatusOverride_;
+    juce::String statusHint_;
+    int statusHintTicks_ = 0;
+    juce::Point<float> lastMouseLogical_{ -1.0f, -1.0f };
+    bool mouseInside_ = false;
     std::array<bool, 25> qwertyKeyActive_{};
 
     suite::WavDragButton wavDragBtn_{ "WAV" };

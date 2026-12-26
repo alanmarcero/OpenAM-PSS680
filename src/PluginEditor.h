@@ -30,6 +30,8 @@ public:
     bool keyPressed(const juce::KeyPress& key) override;
 
     pss680ui::Pss680Panel& panel() { return panel_; }
+    suite::PatchBrowserComponent* patchBrowserOverlay() noexcept { return patchBrowser_.get(); }
+    suite::ExtendedSettingsDialog* settingsDialogOverlay() noexcept { return settingsDialog_.get(); }
     void setEditorExpanded(bool expanded);
     void setBrowserOverlayVisible(bool show);
     void setSettingsOverlayVisible(bool show);

@@ -11,6 +11,41 @@
 namespace suite
 {
 
+// Suppresses button/slider/tab clicks and drags on right-click or Alt-click menu gestures.
+template <typename Control>
+class MenuGuard : public Control
+{
+public:
+    using Control::Control;
+
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        if (menuGesture_)
+            return;
+        Control::mouseDown(e);
+    }
+
+    void mouseDrag(const juce::MouseEvent &e) override
+    {
+        if (menuGesture_)
+            return;
+        Control::mouseDrag(e);
+    }
+
+    void mouseUp(const juce::MouseEvent &e) override
+    {
+        const bool ignore = menuGesture_;
+        menuGesture_ = false;
+        if (ignore)
+            return;
+        Control::mouseUp(e);
+    }
+
+private:
+    bool menuGesture_ = false;
+};
+
 struct ToolbarTheme
 {
     juce::Colour bg{0xff14161a};
@@ -348,7 +383,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(34));
+        abCopyBtn_.setBounds(r.removeFromLeft(40));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities
@@ -434,15 +469,15 @@ private:
     bool showPostFx_ = true;
     bool showKbToggle_ = true;
 
-    juce::TextButton prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
-    juce::TextButton undoBtn_{"<-"}, redoBtn_{"->"};
-    juce::TextButton abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
-    juce::TextButton panicBtn_{"PANIC"};
-    juce::Slider volSlider_;
-    juce::TextButton limBtn_{"SOFT"}, lockVolBtn_{"LCK"};
+    MenuGuard<juce::TextButton> prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
+    MenuGuard<juce::TextButton> undoBtn_{"<-"}, redoBtn_{"->"};
+    MenuGuard<juce::TextButton> abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
+    MenuGuard<juce::TextButton> panicBtn_{"PANIC"};
+    MenuGuard<juce::Slider> volSlider_;
+    MenuGuard<juce::TextButton> limBtn_{"SOFT"}, lockVolBtn_{"LCK"};
     WavDragButton wavBtn_{"WAV"};
     MidiDragButton midBtn_{"MID"};
-    juce::TextButton fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
+    MenuGuard<juce::TextButton> fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
     juce::ComboBox zoomBox_;
 
     juce::Rectangle<int> meterBounds_;

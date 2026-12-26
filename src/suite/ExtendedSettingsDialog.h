@@ -83,6 +83,9 @@ public:
         repaint();
     }
 
+    int numSettingsTabs() const noexcept { return tabs_.getNumTabs(); }
+    void setActiveSettingsTab(int idx) { tabs_.setCurrentTabIndex(idx, false); }
+
     void paint(juce::Graphics &g) override
     {
         g.fillAll(theme_.bg.withAlpha(0.98f));
@@ -115,7 +118,7 @@ private:
         int y = 12;
 
         auto addToggle = [&](const juce::String &label, bool val, std::function<void(bool)> fn) {
-            auto *tb = new juce::ToggleButton(label);
+            auto *tb = new MenuGuard<juce::ToggleButton>(label);
             tb->setToggleState(val, juce::dontSendNotification);
             tb->onClick = [tb, cbFn = std::move(fn)]() { cbFn(tb->getToggleState()); };
             tb->setBounds(12, y, 320, 24);
@@ -143,7 +146,7 @@ private:
         auto *ceilLbl = new juce::Label({}, "Limiter Ceiling (dB):");
         ceilLbl->setBounds(12, y, 150, 24);
         page->addAndMakeVisible(ceilLbl);
-        auto *ceilSlider = new juce::Slider(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+        auto *ceilSlider = new MenuGuard<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
         ceilSlider->setRange(-6.0, 0.0, 0.1);
         ceilSlider->setValue(settings_.rt.limiterCeilingDb, juce::dontSendNotification);
         ceilSlider->setBounds(166, y, 170, 24);
@@ -173,7 +176,7 @@ private:
 
             static constexpr int kBufs[5] = {32, 64, 128, 256, 512};
             for (int i = 0; i < 5; ++i) {
-                auto *b = new juce::TextButton(juce::String(kBufs[i]));
+                auto *b = new MenuGuard<juce::TextButton>(juce::String(kBufs[i]));
                 b->setBounds(rightX + i * 50, 34, 46, 22);
                 b->onClick = [sz = kBufs[i], hdr]() {
                     const auto err = StandaloneAudioBridge::instance().setBufferSizeSafe(sz);
@@ -186,7 +189,7 @@ private:
                 page->addAndMakeVisible(b);
             }
 
-            auto *testBtn = new juce::TextButton("Test Output");
+            auto *testBtn = new MenuGuard<juce::TextButton>("Test Output");
             testBtn->setBounds(rightX + 256, 34, 96, 22);
             testBtn->onClick = []() { StandaloneAudioBridge::instance().triggerTestOutput(); };
             page->addAndMakeVisible(testBtn);
@@ -209,7 +212,7 @@ private:
         auto *page = new juce::Component();
         int y = 12;
 
-        auto *pcIgn = new juce::ToggleButton("Ignore Incoming MIDI Program Changes");
+        auto *pcIgn = new MenuGuard<juce::ToggleButton>("Ignore Incoming MIDI Program Changes");
         pcIgn->setToggleState(settings_.rt.ignoreProgramChange, juce::dontSendNotification);
         pcIgn->setBounds(12, y, 310, 24);
         pcIgn->onClick = [this, pcIgn]() { settings_.rt.ignoreProgramChange = pcIgn->getToggleState(); emitChange(); };
@@ -232,7 +235,7 @@ private:
         auto *velLbl = new juce::Label({}, "Velocity Curve:");
         velLbl->setBounds(12, y, 150, 24);
         page->addAndMakeVisible(velLbl);
-        auto *velSlider = new juce::Slider(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+        auto *velSlider = new MenuGuard<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
         velSlider->setRange(-1.0, 1.0, 0.05);
         velSlider->setValue(settings_.rt.velocityCurve, juce::dontSendNotification);
         velSlider->setBounds(166, y, 180, 24);
@@ -243,7 +246,7 @@ private:
         page->addAndMakeVisible(velSlider);
         y += 30;
 
-        auto *susInv = new juce::ToggleButton("Invert Sustain Pedal Polarity (CC 64)");
+        auto *susInv = new MenuGuard<juce::ToggleButton>("Invert Sustain Pedal Polarity (CC 64)");
         susInv->setToggleState(settings_.rt.sustainInverted, juce::dontSendNotification);
         susInv->setBounds(12, y, 300, 24);
         susInv->onClick = [this, susInv]() { settings_.rt.sustainInverted = susInv->getToggleState(); emitChange(); };
@@ -277,34 +280,40 @@ private:
         page->addAndMakeVisible(scaleBox);
 
         const int rx = 380;
-        auto *saveProf = new juce::TextButton("Save CC Profile");
+        auto *saveProf = new MenuGuard<juce::TextButton>("Save CC Profile");
         saveProf->setBounds(rx, 14, 130, 26);
         saveProf->onClick = [this]() {
             if (!cb_.onSaveCcProfile)
                 return;
             fileChooser_ = std::make_unique<juce::FileChooser>("Save CC Controller Profile",
                 juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.oamcc");
+            juce::Component::SafePointer<ExtendedSettingsDialog> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser &fc) {
+                [safe](const juce::FileChooser &fc) {
+                    if (safe == nullptr)
+                        return;
                     const auto f = fc.getResult();
-                    if (f != juce::File() && cb_.onSaveCcProfile)
-                        cb_.onSaveCcProfile(f);
+                    if (f != juce::File() && safe->cb_.onSaveCcProfile)
+                        safe->cb_.onSaveCcProfile(f);
                 });
         };
         page->addAndMakeVisible(saveProf);
 
-        auto *loadProf = new juce::TextButton("Load CC Profile");
+        auto *loadProf = new MenuGuard<juce::TextButton>("Load CC Profile");
         loadProf->setBounds(rx + 140, 14, 130, 26);
         loadProf->onClick = [this]() {
             if (!cb_.onLoadCcProfile)
                 return;
             fileChooser_ = std::make_unique<juce::FileChooser>("Load CC Controller Profile",
                 juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.oamcc");
+            juce::Component::SafePointer<ExtendedSettingsDialog> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser &fc) {
+                [safe](const juce::FileChooser &fc) {
+                    if (safe == nullptr)
+                        return;
                     const auto f = fc.getResult();
-                    if (f.existsAsFile() && cb_.onLoadCcProfile)
-                        cb_.onLoadCcProfile(f);
+                    if (f.existsAsFile() && safe->cb_.onLoadCcProfile)
+                        safe->cb_.onLoadCcProfile(f);
                 });
         };
         page->addAndMakeVisible(loadProf);
@@ -328,7 +337,7 @@ private:
         int y = 12;
 
         auto addToggle = [&](const juce::String &txt, bool val, std::function<void(bool)> fn) {
-            auto *tb = new juce::ToggleButton(txt);
+            auto *tb = new MenuGuard<juce::ToggleButton>(txt);
             tb->setToggleState(val, juce::dontSendNotification);
             tb->setBounds(12, y, 330, 24);
             tb->onClick = [tb, cbFn = std::move(fn)]() { cbFn(tb->getToggleState()); };
@@ -344,7 +353,7 @@ private:
                   [this](bool v) { settings_.tooltipsEnabled = v; emitChange(); });
         y += 8;
 
-        auto *saveDefBtn = new juce::TextButton("Save as Default Preferences");
+        auto *saveDefBtn = new MenuGuard<juce::TextButton>("Save as Default Preferences");
         saveDefBtn->setBounds(12, y, 220, 26);
         saveDefBtn->onClick = [this]() { if (cb_.onSaveDefaults) cb_.onSaveDefaults(); };
         page->addAndMakeVisible(saveDefBtn);
@@ -367,17 +376,17 @@ private:
             romLbl->setBounds(rx, 36, 350, 148);
             page->addAndMakeVisible(romLbl);
 
-            auto *brBtn = new juce::TextButton("Load ROM...");
+            auto *brBtn = new MenuGuard<juce::TextButton>("Load ROM...");
             brBtn->setBounds(rx, 190, 105, 26);
             brBtn->onClick = [this]() { if (hwInfo_.onBrowseRom) hwInfo_.onBrowseRom(); };
             page->addAndMakeVisible(brBtn);
 
-            auto *bkBtn = new juce::TextButton("Backup NVRAM");
+            auto *bkBtn = new MenuGuard<juce::TextButton>("Backup NVRAM");
             bkBtn->setBounds(rx + 112, 190, 112, 26);
             bkBtn->onClick = [this]() { if (hwInfo_.onBackupNvram) hwInfo_.onBackupNvram(); };
             page->addAndMakeVisible(bkBtn);
 
-            auto *rsBtn = new juce::TextButton("Restore NVRAM");
+            auto *rsBtn = new MenuGuard<juce::TextButton>("Restore NVRAM");
             rsBtn->setBounds(rx + 230, 190, 112, 26);
             rsBtn->onClick = [this]() { if (hwInfo_.onRestoreNvram) hwInfo_.onRestoreNvram(); };
             page->addAndMakeVisible(rsBtn);
@@ -387,24 +396,39 @@ private:
 
     juce::Component *buildGuideTab()
     {
-        auto *page = new juce::Component();
-        auto *te = new juce::TextEditor();
-        te->setMultiLine(true);
-        te->setReadOnly(true);
-        te->setText(
-            "OPENAM-PSS680 QUICK-START GUIDE\n\n"
-            "- Standalone FM Mode runs all 259 pre-bundled open-web PSS-680 voices on cold boot via real YM3420BF silicon + Stereo Chorus with zero ROMs required.\n"
-            "- Supply your own XE416D00 + XE405B00 ROMs via LOAD ROM or drag-and-drop for full 65C02 firmware, 100 Rhythm Styles, and YM3419B 32-wave PCM percussion.\n"
-            "- Click EDITOR in the top utility bar to expand or collapse the full 33-byte YM3420 FM Parameter Editor Deck.\n"
-            "- Right-click or Alt-click any parameter control for Lock Param, CC Assignment (with Wiggle MIDI Learn), and Value selection.\n"
-            "- Hold Shift while dragging wheels or controls for fine adjustment; double-click to reset.\n"
-            "- Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z: Undo / Redo edits. Esc or PANIC silences all active notes.\n"
-            "- Drag & Drop .syx, .mid, .pss680patch, .zip, or ROM files directly onto the plugin window.\n",
-            false);
-        te->setBounds(10, 10, 680, 310);
-        page->addAndMakeVisible(te);
-        return page;
+        struct GuidePage final : public juce::Component
+        {
+            juce::TextEditor editor;
+            GuidePage()
+            {
+                editor.setMultiLine(true);
+                editor.setReadOnly(true);
+                editor.setText(
+                    "OPENAM-PSS680 QUICK-START GUIDE\n\n"
+                    "- Standalone FM Mode runs all 259 pre-bundled open-web PSS-680 voices on cold boot via real YM3420BF silicon + Stereo Chorus with zero ROMs required.\n"
+                    "- Supply your own XE416D00 + XE405B00 ROMs via LOAD ROM or drag-and-drop for full 65C02 firmware, 100 Rhythm Styles, and YM3419B 32-wave PCM percussion.\n"
+                    "- Click EDITOR in the top utility bar to expand or collapse the full 33-byte YM3420 FM Parameter Editor Deck.\n"
+                    "- Right-click or Alt-click any parameter control for Lock Param, CC Assignment (with Wiggle MIDI Learn), and Value selection.\n"
+                    "- Hold Shift while dragging wheels or controls for fine adjustment; double-click to reset.\n"
+                    "- Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z: Undo / Redo edits. Esc or PANIC silences all active notes.\n"
+                    "- Drag & Drop .syx, .mid, .pss680patch, .zip, or ROM files directly onto the plugin window.\n",
+                    false);
+                addAndMakeVisible(editor);
+            }
+            void resized() override { editor.setBounds(getLocalBounds().reduced(10)); }
+        };
+        return new GuidePage();
     }
+
+    class GuardedTabs final : public juce::TabbedComponent
+    {
+    public:
+        using juce::TabbedComponent::TabbedComponent;
+        juce::TabBarButton *createTabButton(const juce::String &tabName, int) override
+        {
+            return new MenuGuard<juce::TabBarButton>(tabName, getTabbedButtonBar());
+        }
+    };
 
     ExtendedSettings settings_;
     MidiCcMapping *midiCc_ = nullptr;
@@ -414,8 +438,8 @@ private:
     juce::String pluginName_;
     ToolbarTheme theme_;
 
-    juce::TextButton closeBtn_;
-    juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
+    MenuGuard<juce::TextButton> closeBtn_;
+    GuardedTabs tabs_{juce::TabbedButtonBar::TabsAtTop};
     std::unique_ptr<juce::FileChooser> fileChooser_;
 };
 

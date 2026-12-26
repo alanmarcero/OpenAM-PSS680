@@ -169,6 +169,8 @@ void Pss680StandaloneFmEngine::reset() {
     meterPeakL_ = 0.0f;
     meterPeakR_ = 0.0f;
     pendingKeypadTens_ = -1;
+    bulkDumpStandby_ = false;
+    pendingBulkDump_ = false;
     recentDrums_ = 0;
     writeGlobalLfoRegs();
 }
@@ -791,6 +793,7 @@ void Pss680StandaloneFmEngine::toggleEffect(int eff0to5) {
 }
 
 void Pss680StandaloneFmEngine::pressSynthButton(int hwBtn0to5) {
+    bulkDumpStandby_ = false;
     // Hardware R5 B0..5 toggles between OP1/OP2 pairs for 0..2 and selects 8, 6, 7 for 3..5.
     if (hwBtn0to5 == 0) { currentSynthParam_ = (currentSynthParam_ == 0) ? 1 : 0; return; }
     if (hwBtn0to5 == 1) { currentSynthParam_ = (currentSynthParam_ == 2) ? 3 : 2; return; }
@@ -803,7 +806,31 @@ void Pss680StandaloneFmEngine::pressSynthButton(int hwBtn0to5) {
 void Pss680StandaloneFmEngine::pressFuncButton(int func0to6) {
     if (func0to6 < 0 || func0to6 > 6)
         return;
-    currentSynthParam_ = 9 + func0to6;
+    const int target = 9 + func0to6;
+    if (target == 14) {
+        if (currentSynthParam_ == 14)
+            rxFilterCh_ = (std::clamp(rxFilterCh_, 1, 16) % 16) + 1;
+        bulkDumpStandby_ = false;
+        currentSynthParam_ = 14;
+        return;
+    }
+    if (target == 15) {
+        if (currentSynthParam_ == 15) {
+            bulkDumpStandby_ = !bulkDumpStandby_;
+            return;
+        }
+        bulkDumpStandby_ = false;
+        currentSynthParam_ = 15;
+        return;
+    }
+    bulkDumpStandby_ = false;
+    currentSynthParam_ = target;
+}
+
+bool Pss680StandaloneFmEngine::consumePendingBulkDump() noexcept {
+    const bool fire = pendingBulkDump_;
+    pendingBulkDump_ = false;
+    return fire;
 }
 
 void Pss680StandaloneFmEngine::stepValue(int delta) {
@@ -824,6 +851,22 @@ void Pss680StandaloneFmEngine::stepValue(int delta) {
         case 10: transpose_ = std::clamp(transpose_ + d, -12, 12); return;
         case 11: tuning_ = std::clamp(tuning_ + d, -16, 16); return;
         case 12: melodyVol_ = std::clamp(melodyVol_ + d, 1, 9); return;
+        case 13: midiMode99_ = !midiMode99_; return;
+        case 14: {
+            const uint16_t bit = uint16_t(1u << std::clamp(rxFilterCh_ - 1, 0, 15));
+            rxFilterMask_ = (d > 0) ? uint16_t(rxFilterMask_ | bit) : uint16_t(rxFilterMask_ & ~bit);
+            return;
+        }
+        case 15:
+            if (bulkDumpStandby_) {
+                if (d > 0) {
+                    bulkDumpStandby_ = false;
+                    pendingBulkDump_ = true;
+                }
+                return;
+            }
+            transmitCh_ = std::clamp(transmitCh_ + d, 1, 16);
+            return;
         default: currentTempo_ = std::clamp(currentTempo_ + d, 10, 240); return;
     }
 }
@@ -866,9 +909,20 @@ void Pss680StandaloneFmEngine::updateDisplayStrings(Pss680Board::PanelState& st)
         case 10: formatSigned(rbuf, '9', transpose_); break;
         case 11: formatSigned(rbuf, 'a', tuning_); break;
         case 12: std::snprintf(rbuf, sizeof(rbuf), "b %d", melodyVol_); break;
-        case 13: std::snprintf(rbuf, sizeof(rbuf), "c00"); break;
-        case 14: std::snprintf(rbuf, sizeof(rbuf), "d--"); break;
-        case 15: std::snprintf(rbuf, sizeof(rbuf), "E 1"); break;
+        case 13: std::snprintf(rbuf, sizeof(rbuf), midiMode99_ ? "c99" : "c00"); break;
+        case 14: {
+            const int ch = std::clamp(rxFilterCh_, 1, 16);
+            const bool chOn = (rxFilterMask_ & uint16_t(1u << (ch - 1))) != 0;
+            formatSigned(rbuf, 'd', chOn ? -ch : ch);
+            break;
+        }
+        case 15:
+            if (bulkDumpStandby_) {
+                std::snprintf(rbuf, sizeof(rbuf), "Ebd");
+                break;
+            }
+            formatSigned(rbuf, 'E', std::clamp(transmitCh_, 1, 16));
+            break;
         default:
             std::snprintf(rbuf, sizeof(rbuf), "%3d", std::clamp(currentTempo_, 10, 240));
             isParamDot = false;

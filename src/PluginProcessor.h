@@ -317,6 +317,7 @@ private:
 
     suite::SpscRing<UiCmd, 512> uiCmdFifo_;
     suite::SpscRing<uint8_t, 32768> sysexTxFifo_;
+    suite::SpscRing<uint8_t, 32768> standaloneMidiOutFifo_;
     mutable suite::TripleBuffer<UiSnapshotPod> snapPodBuf_;
 
     std::atomic<int> currentProgram_{ 0 };

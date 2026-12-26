@@ -54,10 +54,12 @@ public:
     bool handleMouseWheel(juce::Point<float> logicalPt, const juce::MouseEvent& e,
                           const juce::MouseWheelDetails& wheel, bool scrollEnabled);
     void clearHover();
+    void refreshHover();
     void endActiveGesture();
 
     bool isDragging() const noexcept { return draggingSlot_ >= 0; }
     int hoveredSlotIndex() const noexcept { return hoveredSlot_; }
+    juce::String tooltipForSlot(int slotIdx) const;
     const std::vector<ControlSlot>& controlSlots() const noexcept { return slots_; }
     juce::Rectangle<float> wavDragRect() const noexcept { return wavRect_; }
     juce::Rectangle<float> midiDragRect() const noexcept { return midiRect_; }
@@ -97,6 +99,11 @@ private:
     int draggingSlot_ = -1;
     float dragLastY_ = 0.0f;
     float dragAccumNorm_ = 0.0f;
+
+    juce::String lastHoverName_;
+    juce::String lastHoverValue_;
+    int lastHoverCc_ = -2;
+    bool lastHoverLocked_ = false;
 };
 
 } // namespace pss680ui

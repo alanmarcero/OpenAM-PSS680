@@ -57,6 +57,7 @@ public:
     void pressFuncButton(int func0to6);
     void setAccompMode(int mode0to2);
     void toggleOrchMute(int orch0to3);
+    bool consumePendingBulkDump() noexcept;
 
     void renderAudioMulti(float* mainL, float* mainR,
                           float* fmOutL, float* fmOutR,
@@ -159,6 +160,12 @@ private:
     int   transpose_        = 0;
     int   tuning_           = 0;
     int   melodyVol_        = 8;
+    bool  midiMode99_       = false;
+    int   rxFilterCh_       = 1;
+    uint16_t rxFilterMask_  = 0xFFFFu;
+    int   transmitCh_       = 1;
+    bool  bulkDumpStandby_  = false;
+    bool  pendingBulkDump_  = false;
     int   drumSet_          = 0;
     int   accompMode_       = 0;
     uint8_t orchMask_       = 0x0Fu;

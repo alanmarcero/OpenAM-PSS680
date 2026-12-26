@@ -22,8 +22,18 @@ public:
 
     std::function<juce::File()> renderWavFile;
 
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        if (menuGesture_)
+            return;
+        juce::TextButton::mouseDown(e);
+    }
+
     void mouseDrag(const juce::MouseEvent &e) override
     {
+        if (menuGesture_)
+            return;
         if (dragStarted_ || e.getDistanceFromDragStart() < 6 || !renderWavFile) {
             juce::TextButton::mouseDrag(e);
             return;
@@ -37,6 +47,10 @@ public:
     void mouseUp(const juce::MouseEvent &e) override
     {
         dragStarted_ = false;
+        const bool ignore = menuGesture_;
+        menuGesture_ = false;
+        if (ignore)
+            return;
         juce::TextButton::mouseUp(e);
     }
 
@@ -66,6 +80,7 @@ public:
 
 private:
     bool dragStarted_ = false;
+    bool menuGesture_ = false;
 };
 
 // Drag-to-DAW MIDI clip button: exports arp/sequencer pattern as a Standard MIDI File (.mid) on drag.
@@ -82,8 +97,18 @@ public:
 
     std::function<juce::File()> renderMidiFile;
 
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        if (menuGesture_)
+            return;
+        juce::TextButton::mouseDown(e);
+    }
+
     void mouseDrag(const juce::MouseEvent &e) override
     {
+        if (menuGesture_)
+            return;
         if (dragStarted_ || e.getDistanceFromDragStart() < 6 || !renderMidiFile) {
             juce::TextButton::mouseDrag(e);
             return;
@@ -97,6 +122,10 @@ public:
     void mouseUp(const juce::MouseEvent &e) override
     {
         dragStarted_ = false;
+        const bool ignore = menuGesture_;
+        menuGesture_ = false;
+        if (ignore)
+            return;
         juce::TextButton::mouseUp(e);
     }
 
@@ -126,6 +155,7 @@ public:
 
 private:
     bool dragStarted_ = false;
+    bool menuGesture_ = false;
 };
 
 } // namespace suite

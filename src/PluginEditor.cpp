@@ -312,10 +312,25 @@ void OpenAmPss680Editor::resized() {
     const int topBarPx = juce::roundToInt(double(pss680ui::Pss680Panel::kTopBarH)
                                           * double(getHeight()) / double(panel_.logicalHeight()));
     const auto overlayArea = area.withTrimmedTop(topBarPx);
+    auto fitOverlay = [&](juce::Component& c, int minW, int minH) {
+        c.setTransform({});
+        if (overlayArea.getWidth() >= minW && overlayArea.getHeight() >= minH) {
+            c.setBounds(overlayArea);
+            return;
+        }
+        const float sx = static_cast<float>(overlayArea.getWidth()) / static_cast<float>(std::max(1, minW));
+        const float sy = static_cast<float>(overlayArea.getHeight()) / static_cast<float>(std::max(1, minH));
+        const float s = std::clamp(std::min(1.0f, std::min(sx, sy)), 0.45f, 1.0f);
+        const int logicalW = std::max(minW, static_cast<int>(std::floor(static_cast<float>(overlayArea.getWidth()) / s)));
+        const int logicalH = std::max(minH, static_cast<int>(std::floor(static_cast<float>(overlayArea.getHeight()) / s)));
+        c.setBounds(0, 0, logicalW, logicalH);
+        c.setTransform(juce::AffineTransform::scale(s).translated(static_cast<float>(overlayArea.getX()),
+                                                                  static_cast<float>(overlayArea.getY())));
+    };
     if (patchBrowser_)
-        patchBrowser_->setBounds(overlayArea);
+        fitOverlay(*patchBrowser_, 760, 420);
     if (settingsDialog_)
-        settingsDialog_->setBounds(overlayArea);
+        fitOverlay(*settingsDialog_, 760, 420);
 }
 
 bool OpenAmPss680Editor::isInterestedInFileDrag(const juce::StringArray& files) {
@@ -346,6 +361,14 @@ void OpenAmPss680Editor::filesDropped(const juce::StringArray& files, int, int) 
 
 bool OpenAmPss680Editor::keyPressed(const juce::KeyPress& key) {
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
+        if (patchBrowser_) {
+            setBrowserOverlayVisible(false);
+            return true;
+        }
+        if (settingsDialog_) {
+            setSettingsOverlayVisible(false);
+            return true;
+        }
         panel_.releaseAllPerformanceInputs();
         proc_.uiClearAllKeys();
         return true;
