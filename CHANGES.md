@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.9
+- Corrected Auto Accompaniment panel labels (`NORMAL`, `SINGLE FINGER`, `FINGERED`), raised `75%` zoom `VOICE LIST` and `STYLE LIST` legibility, and added toast hints for ROM-only and unwired controls.
+- Implemented standalone no-ROM MIDI Mode, Receive Channel Filter, and Transmit Channel / Bulk Dump LED workflows without double-applying button presses.
+- Added dynamic hover tooltips across ~80 faceplate and ~55 FM Editor Deck controls with live host/CC hover refresh, formatted direct value entry, and MIDI CC override reset at default.
+
 ## 2.0.8 - 2026-12-25
 
 ### Fixed
