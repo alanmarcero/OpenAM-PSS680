@@ -257,8 +257,8 @@ private:
         bool demoPlaying = false;
         bool voiceSelectMode = true;
         uint8_t pitchBendAdc = 0x40;
-        uint16_t activeFmVoices = 0;
-        std::array<float, 12> fmVoiceLevels{};
+        uint32_t activeFmVoices = 0;
+        std::array<float, 24> fmVoiceLevels{};
         uint8_t activeDrumChans = 0;
         uint32_t recentDrumWaves = 0;
         float peakL = 0.0f;
@@ -299,6 +299,7 @@ private:
     void sendPendingRomVoiceSelectLocked();
     void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
     void flushMidiOutLocked(juce::MidiBuffer& outMidi);
+    void resetRomPolyTrackingLocked() noexcept;
     void sendAllTrackedNoteOffsLocked();
     void publishSnapshotLocked();
     void setStatusTextLocked(const char* text) noexcept;
@@ -308,10 +309,13 @@ private:
 
     mutable std::mutex boardMutex_;
     pss680::Pss680Board board_;
+    pss680::Pss680Board auxBoard_;
     pss680::Pss680StandaloneFmEngine standaloneFm_;
     pss680::VoicePatch pendingPatch_{};
     std::vector<PresetBank> presetBanks_;
     std::vector<float> monoScratchR_;
+    std::vector<float> auxScratchL_;
+    std::vector<float> auxScratchR_;
     pss680::LinearGainRamp masterGainRamp_{};
     double sampleRate_ = 48000.0;
 
@@ -345,6 +349,19 @@ private:
     std::array<bool, 61>   midiKeysDown_{};
     std::array<int8_t, 128> heldMidiMappedPitch_{};
     std::array<uint8_t, 128> heldMidiChan_{};
+    std::array<int8_t, 128> heldMidiBoard_{};
+    std::array<int, 2> romHeldCount_{};
+    std::array<int, 2> romSustainedCount_{};
+    bool romSustainDown_ = false;
+    bool romCcPortamento_ = false;
+    uint8_t hwSeqLeds_ = 0;
+    uint8_t hwEffectLeds_ = 0;
+    int auxSyncHoldSamples_ = 3840;
+    int auxTailHoldSamples_ = 2400;
+    int auxSyncSamples_ = 0;
+    int auxTailSamples_ = 0;
+    float auxPeakL_ = 0.0f;
+    float auxPeakR_ = 0.0f;
     std::array<float, 8>   padGlow_{};
     std::array<float, 128> scopeL_{};
     std::array<float, 128> scopeR_{};

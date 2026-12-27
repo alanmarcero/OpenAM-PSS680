@@ -143,6 +143,8 @@ jobs:
           Copy-Item "$a/Standalone/OpenAM-PSS680.exe" $o/
           Copy-Item README.md, LICENSE, fonts/OFL-*.txt $o/
           Copy-Item presets/README.md "$o/PRESETS-README.md"
+          $vst3Bin = Get-ChildItem "$o/OpenAM-PSS680.vst3/Contents/x86_64-win/*.vst3" -ErrorAction SilentlyContinue
+          if (-not $vst3Bin -or ($vst3Bin | Where-Object { $_.Length -gt 0 }).Count -eq 0) { throw "Missing or empty Windows VST3 binary in $o/OpenAM-PSS680.vst3/Contents/x86_64-win/" }
           Compress-Archive -Path $o -DestinationPath "$o.zip"
 
       - name: Validate AU with auval (macOS)

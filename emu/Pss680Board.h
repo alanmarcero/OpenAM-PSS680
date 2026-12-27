@@ -72,8 +72,8 @@ public:
         bool    voiceSelectMode   = true;     // $25B8 != 0
         uint8_t pitchBendAdc      = 0x40;     // 0..127 (0x40 = center)
 
-        uint16_t activeFmVoices   = 0;
-        std::array<float, 12> fmVoiceLevels{};
+        uint32_t activeFmVoices   = 0;
+        std::array<float, 24> fmVoiceLevels{};
         uint8_t  activeDrumChans  = 0;
         uint32_t recentDrumWaves  = 0;
         float    peakL            = 0.0f;

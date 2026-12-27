@@ -18,6 +18,16 @@ constexpr int kRomDumpWaitSamples = 48000;
 // The firmware loads a voice in about 20 ms. The processor waits at most 1 s at 48 kHz.
 constexpr int kRomVoiceSelectWaitSamples = 48000;
 
+// C^1-continuous soft-clip knee at +-0.88; linear (unity gain) below 0.88 so single-voice level is unchanged.
+float softLimitMix(float x) noexcept {
+    constexpr float kInvHeadroom = 1.0f / 0.12f;
+    if (x > 0.88f)
+        return 0.88f + 0.12f * std::tanh((x - 0.88f) * kInvHeadroom);
+    if (x < -0.88f)
+        return -0.88f + 0.12f * std::tanh((x + 0.88f) * kInvHeadroom);
+    return x;
+}
+
 template <size_t N>
 void copyCString(char (&dst)[N], const char* src) noexcept {
     if (!src) {
@@ -117,10 +127,13 @@ OpenAmPss680Processor::OpenAmPss680Processor()
                          .withOutput("FM Synth Out", juce::AudioChannelSet::stereo(), false)
                          .withOutput("RYP7 Drums Out", juce::AudioChannelSet::stereo(), false)),
       monoScratchR_(4096, 0.0f),
+      auxScratchL_(4096, 0.0f),
+      auxScratchR_(4096, 0.0f),
       apvts_(*this, nullptr, "PSS680_STATE", createParameterLayout()) {
     (void)suite::StandaloneAudioBridge::instance();
     heldMidiMappedPitch_.fill(-1);
     heldMidiChan_.fill(0);
+    heldMidiBoard_.fill(-1);
     copyCString(statusTextBuf_, "Standalone YM3420BF FM Engine Ready (259 Open-Web Presets)");
     copyCString(patchDisplayNameBuf_, "00 Synth Brass");
 
@@ -159,6 +172,7 @@ OpenAmPss680Processor::OpenAmPss680Processor()
                 const auto& bp = presetBanks_[4].presets[static_cast<size_t>(b)].patch;
                 standaloneFm_.setUserBank(b, bp);
                 board_.writeCustomVoiceSram(b, bp.voice32());
+                auxBoard_.writeCustomVoiceSram(b, bp.voice32());
             }
         }
     }
@@ -419,7 +433,9 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
     const bool first = !effectiveValsInit_;
     const bool hw = board_.isLoaded();
     pss680::Pss680Board::PanelState hwPanel{};
+    pss680::Pss680Board::PanelState auxPanel{};
     bool haveHwPanel = false;
+    bool haveAuxPanel = false;
 
     for (int i = 0; i < pss680::kParamCount; ++i) {
         const auto& sp = pss680::kParamSpecs[static_cast<size_t>(i)];
@@ -449,8 +465,11 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
         }
 
         standaloneFm_.setParam(sp.id, eff);
-        if (sp.id == pss680::ParamId::PitchBendRange)
-            board_.setPitchBendRange(int(std::lround(eff)));
+        if (sp.id == pss680::ParamId::PitchBendRange) {
+            const int pbr = int(std::lround(eff));
+            board_.setPitchBendRange(pbr);
+            auxBoard_.setPitchBendRange(pbr);
+        }
         if (hw && !first) {
             const int fxIdx = fxIndexForParam(sp.id);
             if (fxIdx >= 0) {
@@ -464,8 +483,23 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
                 if (wantOn != curOn) {
                     board_.pressEffectButton(fxIdx);
                     if (wantOn) hwPanel.effectLeds |= uint8_t(1u << fxIdx);
-                    else        hwPanel.effectLeds &= uint8_t(~(1u << fxIdx));
+                    if (!wantOn) hwPanel.effectLeds &= uint8_t(~(1u << fxIdx));
                     if (fxIdx == 4) hwPanel.stereoChorusHw = wantOn;
+                }
+                if (auxBoard_.isLoaded()) {
+                    if (!haveAuxPanel) {
+                        auxPanel = auxBoard_.getPanelState();
+                        haveAuxPanel = true;
+                    }
+                    const bool auxOn = ((auxPanel.effectLeds & (1u << fxIdx)) != 0)
+                                    || (fxIdx == 4 && auxPanel.stereoChorusHw);
+                    if (wantOn != auxOn) {
+                        auxBoard_.pressEffectButton(fxIdx);
+                        if (wantOn) auxPanel.effectLeds |= uint8_t(1u << fxIdx);
+                        if (!wantOn) auxPanel.effectLeds &= uint8_t(~(1u << fxIdx));
+                        if (fxIdx == 4) auxPanel.stereoChorusHw = wantOn;
+                        auxSyncSamples_ = auxSyncHoldSamples_;
+                    }
                 }
             }
         }
@@ -518,8 +552,11 @@ void OpenAmPss680Processor::parameterChanged(const juce::String& parameterID, fl
     // ROM SysEx delivery runs unconditionally in drainUiCommandsLocked() so edits never drop on lock contention.
     if (std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock); lock.owns_lock()) {
         standaloneFm_.setParam(id, newValue);
-        if (id == pss680::ParamId::PitchBendRange)
-            board_.setPitchBendRange(int(std::lround(newValue)));
+        if (id == pss680::ParamId::PitchBendRange) {
+            const int pbr = int(std::lround(newValue));
+            board_.setPitchBendRange(pbr);
+            auxBoard_.setPitchBendRange(pbr);
+        }
         pendingPatch_ = standaloneFm_.activePatch();
         publishSnapshotLocked();
     }
@@ -580,6 +617,13 @@ void OpenAmPss680Processor::publishSnapshotLocked() {
     pod.recentDrumWaves = st.recentDrumWaves;
     pod.peakL = st.peakL;
     pod.peakR = st.peakR;
+    if (pod.romsLoaded && auxBoard_.isLoaded()) {
+        pod.activeFmVoices |= (uint32_t(auxBoard_.opu().activeVoiceMask()) << 12);
+        for (int i = 0; i < pss680::Ym3420Opu::kNumVoices; ++i)
+            pod.fmVoiceLevels[static_cast<size_t>(12 + i)] = auxBoard_.opu().voiceLevel(i);
+        pod.peakL = std::max(pod.peakL, auxPeakL_);
+        pod.peakR = std::max(pod.peakR, auxPeakR_);
+    }
     pod.activeVoiceBytes = st.activeVoiceBytes;
 
     for (size_t i = 0; i < 61; ++i)
@@ -638,16 +682,29 @@ bool OpenAmPss680Processor::tryLoadRomsFromZip(const juce::File& zipFile) {
     std::lock_guard<std::mutex> lock(boardMutex_);
     if (!board_.loadRoms(prog, wave))
         return false;
+    auxBoard_.loadRoms(prog, wave);
     board_.prepare(sampleRate_);
+    auxBoard_.prepare(sampleRate_);
     midiOut_.reset();
     board_.bootUntilReady();
-    if (auto* pbRaw = apvts_.getRawParameterValue("pitch_bend_range"))
-        board_.setPitchBendRange(int(std::lround(pbRaw->load())));
+    auxBoard_.bootUntilReady();
+    resetRomPolyTrackingLocked();
+    if (auto* pbRaw = apvts_.getRawParameterValue("pitch_bend_range")) {
+        const int pbr = int(std::lround(pbRaw->load()));
+        board_.setPitchBendRange(pbr);
+        auxBoard_.setPitchBendRange(pbr);
+    }
     // Seed User Banks 1..5 in hardware SRAM with our curated banks.
-    for (int b = 0; b < 5; ++b)
-        board_.writeCustomVoiceSram(b, standaloneFm_.userBank(b).voice32());
-    if (activeBankIdx_.load(std::memory_order_relaxed) != 0)
+    for (int b = 0; b < 5; ++b) {
+        const auto v32 = standaloneFm_.userBank(b).voice32();
+        board_.writeCustomVoiceSram(b, v32);
+        auxBoard_.writeCustomVoiceSram(b, v32);
+    }
+    if (activeBankIdx_.load(std::memory_order_relaxed) != 0) {
         board_.selectCustomVoiceBank(1);
+        auxBoard_.selectCustomVoiceBank(1);
+        auxSyncSamples_ = auxSyncHoldSamples_;
+    }
     loadedRomPath_ = zipFile.getFullPathName();
     loadedRomSha256_ = sha;
     loadedRomCrc32_ = crc;
@@ -665,11 +722,18 @@ bool OpenAmPss680Processor::loadRomsFromFolderOrZip(const juce::File& fileOrDir)
         std::lock_guard<std::mutex> lock(boardMutex_);
         if (!board_.loadRomsFromDir(fileOrDir.getFullPathName().toStdString()))
             return false;
+        auxBoard_.loadRomsFromDir(fileOrDir.getFullPathName().toStdString());
         board_.prepare(sampleRate_);
+        auxBoard_.prepare(sampleRate_);
         midiOut_.reset();
         board_.bootUntilReady();
-        for (int b = 0; b < 5; ++b)
-            board_.writeCustomVoiceSram(b, standaloneFm_.userBank(b).voice32());
+        auxBoard_.bootUntilReady();
+        resetRomPolyTrackingLocked();
+        for (int b = 0; b < 5; ++b) {
+            const auto v32 = standaloneFm_.userBank(b).voice32();
+            board_.writeCustomVoiceSram(b, v32);
+            auxBoard_.writeCustomVoiceSram(b, v32);
+        }
         loadedRomPath_ = fileOrDir.getFullPathName();
         std::vector<uint8_t> hdr(pss680::Pss680Board::kProgRomSize);
         for (size_t i = 0; i < hdr.size(); ++i)
@@ -732,8 +796,14 @@ void OpenAmPss680Processor::prepareToPlay(double sampleRate, int samplesPerBlock
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         sampleRate_ = (sampleRate > 8000.0) ? sampleRate : 48000.0;
-        monoScratchR_.assign(static_cast<size_t>(std::clamp(samplesPerBlock, 4096, 65536)), 0.0f);
+        const size_t scratchLen = static_cast<size_t>(std::clamp(samplesPerBlock, 4096, 65536));
+        monoScratchR_.assign(scratchLen, 0.0f);
+        auxScratchL_.assign(scratchLen, 0.0f);
+        auxScratchR_.assign(scratchLen, 0.0f);
         board_.prepare(sampleRate_);
+        auxBoard_.prepare(sampleRate_);
+        auxSyncHoldSamples_ = std::max(1, int(std::lround(sampleRate_ * 0.08)));
+        auxTailHoldSamples_ = std::max(1, int(std::lround(sampleRate_ * 0.05)));
         standaloneFm_.prepare(sampleRate_);
         masterGainRamp_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
@@ -789,6 +859,18 @@ void OpenAmPss680Processor::enqueueCmd(const UiCmd& cmd) noexcept {
     (void)uiCmdFifo_.push(cmd);
 }
 
+void OpenAmPss680Processor::resetRomPolyTrackingLocked() noexcept {
+    heldMidiBoard_.fill(-1);
+    romHeldCount_ = { 0, 0 };
+    romSustainedCount_ = { 0, 0 };
+    romSustainDown_ = false;
+    romCcPortamento_ = false;
+    auxSyncSamples_ = 0;
+    auxTailSamples_ = 0;
+    auxPeakL_ = 0.0f;
+    auxPeakR_ = 0.0f;
+}
+
 void OpenAmPss680Processor::sendAllTrackedNoteOffsLocked() {
     for (int n = 0; n < 128; ++n) {
         const int8_t mapped = heldMidiMappedPitch_[static_cast<size_t>(n)];
@@ -796,9 +878,14 @@ void OpenAmPss680Processor::sendAllTrackedNoteOffsLocked() {
             continue;
         const uint8_t ch = heldMidiChan_[static_cast<size_t>(n)] & 0x0Fu;
         const uint8_t offMsg[3] = { uint8_t(0x80u | ch), uint8_t(mapped), 0u };
-        board_.sendMidiMessage(offMsg, 3);
+        const int8_t owner = heldMidiBoard_[static_cast<size_t>(n)];
+        if (owner == 1)
+            auxBoard_.sendMidiMessage(offMsg, 3);
+        if (owner != 1)
+            board_.sendMidiMessage(offMsg, 3);
         standaloneFm_.noteOff(int(mapped));
         heldMidiMappedPitch_[static_cast<size_t>(n)] = -1;
+        heldMidiBoard_[static_cast<size_t>(n)] = -1;
     }
     for (int k = 0; k < 61; ++k) {
         if (!uiKeysDown_[static_cast<size_t>(k)])
@@ -809,6 +896,8 @@ void OpenAmPss680Processor::sendAllTrackedNoteOffsLocked() {
     uiKeysDown_.fill(false);
     midiKeysDown_.fill(false);
     board_.allVoicesOff();
+    auxBoard_.allVoicesOff();
+    resetRomPolyTrackingLocked();
     standaloneFm_.allNotesOff(true);
     safetyLimiter_.reset();
     fmAuxDelay_.reset();
@@ -818,8 +907,14 @@ void OpenAmPss680Processor::sendAllTrackedNoteOffsLocked() {
 
 void OpenAmPss680Processor::drainUiCommandsLocked() {
     uint8_t sxByte = 0;
-    while (sysexTxFifo_.pop(sxByte))
+    bool sentSysex = false;
+    while (sysexTxFifo_.pop(sxByte)) {
         board_.sendMidiByte(sxByte);
+        auxBoard_.sendMidiByte(sxByte);
+        sentSysex = true;
+    }
+    if (sentSysex && auxBoard_.isLoaded())
+        auxSyncSamples_ = auxSyncHoldSamples_;
 
     UiCmd c;
     while (uiCmdFifo_.pop(c)) {
@@ -833,10 +928,16 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                     setPatchDisplayNameLocked(presetBanks_[0].presets[size_t(v)].name.c_str());
                 }
                 if (board_.isLoaded()) {
-                    if (hwChannelFilterTouched_.load(std::memory_order_relaxed))
+                    const bool viaPanel = hwChannelFilterTouched_.load(std::memory_order_relaxed);
+                    if (viaPanel) {
                         board_.selectVoiceViaPanel(v);
-                    if (!hwChannelFilterTouched_.load(std::memory_order_relaxed))
+                        auxBoard_.selectVoiceViaPanel(v);
+                    }
+                    if (!viaPanel) {
                         board_.selectVoiceNumber(v);
+                        auxBoard_.selectVoiceNumber(v);
+                    }
+                    auxSyncSamples_ = auxSyncHoldSamples_;
                 }
                 break;
             }
@@ -851,8 +952,11 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 const auto vp = applyLockedParamsToPatch(standaloneFm_.userBank(slot));
                 standaloneFm_.setVoicePatch(vp, false);
                 standaloneFm_.setCurrentVoiceIndex(0, true, slot);
-                if (board_.isLoaded())
+                if (board_.isLoaded()) {
                     board_.selectCustomVoiceBank(c.i1);
+                    auxBoard_.selectCustomVoiceBank(c.i1);
+                    auxSyncSamples_ = auxSyncHoldSamples_;
+                }
                 break;
             }
             case UiCmd::Type::StoreToBank: {
@@ -861,15 +965,21 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 standaloneFm_.setUserBank(slot, standaloneFm_.activePatch());
                 if (presetBanks_.size() > 4 && size_t(slot) < presetBanks_[4].presets.size())
                     presetBanks_[4].presets[size_t(slot)].patch = standaloneFm_.activePatch();
-                if (board_.isLoaded())
+                if (board_.isLoaded()) {
                     board_.pressStoreToBank(c.i1);
+                    auxBoard_.pressStoreToBank(c.i1);
+                    auxSyncSamples_ = auxSyncHoldSamples_;
+                }
                 setStatusTextLocked("Stored active FM voice to User Bank");
                 break;
             }
             case UiCmd::Type::VoiceMode:
                 standaloneFm_.setVoiceSelectMode(true);
-                if (board_.isLoaded())
+                if (board_.isLoaded()) {
                     board_.pressVoiceMode();
+                    auxBoard_.pressVoiceMode();
+                    auxSyncSamples_ = auxSyncHoldSamples_;
+                }
                 break;
             case UiCmd::Type::StyleMode:
                 standaloneFm_.setVoiceSelectMode(false);
@@ -878,7 +988,12 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 break;
             case UiCmd::Type::KeypadDigit: {
                 if (board_.isLoaded()) {
+                    const bool inVoiceMode = (board_.readSram(0x25B8) != 0);
                     board_.pressKeypadDigit(c.i1);
+                    if (inVoiceMode) {
+                        auxBoard_.pressKeypadDigit(c.i1);
+                        auxSyncSamples_ = auxSyncHoldSamples_;
+                    }
                     break;
                 }
                 int completed = 0;
@@ -900,8 +1015,11 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
             }
             case UiCmd::Type::Effect:
                 standaloneFm_.toggleEffect(c.i1);
-                if (board_.isLoaded())
+                if (board_.isLoaded()) {
                     board_.pressEffectButton(c.i1);
+                    auxBoard_.pressEffectButton(c.i1);
+                    auxSyncSamples_ = auxSyncHoldSamples_;
+                }
                 break;
             case UiCmd::Type::DrumPad:
                 if (c.i1 >= 0 && c.i1 < 8) {
@@ -944,14 +1062,25 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
             case UiCmd::Type::SynthBtn:
                 if (!c.standaloneApplied)
                     standaloneFm_.pressSynthButton(c.i1);
-                if (board_.isLoaded()) board_.pressSynthButton(c.i1);
+                if (board_.isLoaded()) {
+                    board_.pressSynthButton(c.i1);
+                    auxBoard_.pressSynthButton(c.i1);
+                    auxSyncSamples_ = auxSyncHoldSamples_;
+                }
                 break;
             case UiCmd::Type::FuncBtn:
                 if (c.i1 == 5)
                     hwChannelFilterTouched_.store(true, std::memory_order_relaxed);
                 if (!c.standaloneApplied)
                     standaloneFm_.pressFuncButton(c.i1);
-                if (board_.isLoaded()) board_.pressFuncButton(c.i1);
+                if (board_.isLoaded()) {
+                    board_.pressFuncButton(c.i1);
+                    // Mirror pitch/level/MIDI-mode functions (1..5), never Tempo (0) or Bulk Dump (6).
+                    if (c.i1 >= 1 && c.i1 <= 5) {
+                        auxBoard_.pressFuncButton(c.i1);
+                        auxSyncSamples_ = auxSyncHoldSamples_;
+                    }
+                }
                 break;
             case UiCmd::Type::ValueStep:
                 if (!c.standaloneApplied) {
@@ -966,13 +1095,21 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                         setStatusTextLocked("Queued 12-frame PSS-680 Bulk Dump");
                     }
                 }
-                if (board_.isLoaded()) board_.pressValueStep(c.i1);
+                if (board_.isLoaded()) {
+                    const uint8_t syn = board_.readSram(0x2587);
+                    board_.pressValueStep(c.i1);
+                    if (syn != 9 && syn != 15) {
+                        auxBoard_.pressValueStep(c.i1);
+                        auxSyncSamples_ = auxSyncHoldSamples_;
+                    }
+                }
                 break;
             case UiCmd::Type::PitchBend:
                 pitchBendUi_ = std::clamp(c.f1, -1.0f, 1.0f);
                 pitchBendAtomic_.store(pitchBendUi_, std::memory_order_relaxed);
                 standaloneFm_.setPitchBend(pitchBendUi_);
                 board_.setPitchBendNormalized(pitchBendUi_);
+                auxBoard_.setPitchBendNormalized(pitchBendUi_);
                 break;
             case UiCmd::Type::ModWheel: {
                 modWheelUi_ = std::clamp(c.f1, 0.0f, 1.0f);
@@ -981,6 +1118,8 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 if (board_.isLoaded()) {
                     const uint8_t cc1[3] = { 0xB0u, 1u, uint8_t(std::lround(modWheelUi_ * 127.0f)) };
                     board_.sendMidiMessage(cc1, 3);
+                    auxBoard_.sendMidiMessage(cc1, 3);
+                    auxSyncSamples_ = auxSyncHoldSamples_;
                 }
                 break;
             }
@@ -1006,8 +1145,11 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                 standaloneFm_.reset();
                 if (board_.isLoaded()) {
                     board_.reset(c.i1 != 0);
+                    auxBoard_.reset(c.i1 != 0);
                     midiOut_.reset();
                     board_.bootUntilReady();
+                    auxBoard_.bootUntilReady();
+                    resetRomPolyTrackingLocked();
                     setStatusTextLocked(c.i1 != 0 ? "Cold hardware reset (TC5565 SRAM cleared)"
                                                   : "Hardware warm reset complete");
                 }
@@ -1033,8 +1175,11 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
             case UiCmd::Type::ApplyParam: {
                 const auto pid = static_cast<pss680::ParamId>(c.i1);
                 standaloneFm_.setParam(pid, c.f1);
-                if (pid == pss680::ParamId::PitchBendRange)
-                    board_.setPitchBendRange(int(std::lround(c.f1)));
+                if (pid == pss680::ParamId::PitchBendRange) {
+                    const int pbr = int(std::lround(c.f1));
+                    board_.setPitchBendRange(pbr);
+                    auxBoard_.setPitchBendRange(pbr);
+                }
                 const size_t idx = static_cast<size_t>(c.i1);
                 if (idx < lastEffectiveVals_.size())
                     lastEffectiveVals_[idx] = c.f1;
@@ -1042,15 +1187,24 @@ void OpenAmPss680Processor::drainUiCommandsLocked() {
                     if (pss680::paramSpec(pid).inVoicePatch) {
                         pendingPatch_ = standaloneFm_.activePatch();
                         romVoiceSendPending_ = true;
-                    } else {
-                        const int fxIdx = fxIndexForParam(pid);
-                        if (fxIdx >= 0) {
-                            const auto st = board_.getPanelState();
-                            const bool wantOn = (c.f1 >= 0.5f);
-                            const bool curOn = ((st.effectLeds & (1u << fxIdx)) != 0)
-                                            || (fxIdx == 4 && st.stereoChorusHw);
-                            if (wantOn != curOn)
-                                board_.pressEffectButton(fxIdx);
+                        break;
+                    }
+                    const int fxIdx = fxIndexForParam(pid);
+                    if (fxIdx >= 0) {
+                        const auto st = board_.getPanelState();
+                        const bool wantOn = (c.f1 >= 0.5f);
+                        const bool curOn = ((st.effectLeds & (1u << fxIdx)) != 0)
+                                        || (fxIdx == 4 && st.stereoChorusHw);
+                        if (wantOn != curOn)
+                            board_.pressEffectButton(fxIdx);
+                        if (auxBoard_.isLoaded()) {
+                            const auto auxSt = auxBoard_.getPanelState();
+                            const bool auxOn = ((auxSt.effectLeds & (1u << fxIdx)) != 0)
+                                            || (fxIdx == 4 && auxSt.stereoChorusHw);
+                            if (wantOn != auxOn) {
+                                auxBoard_.pressEffectButton(fxIdx);
+                                auxSyncSamples_ = auxSyncHoldSamples_;
+                            }
                         }
                     }
                 }
@@ -1069,10 +1223,16 @@ void OpenAmPss680Processor::sendPendingRomVoiceSelectLocked() {
     romVoiceSelectSent_ = romVoiceSelectPending_;
     romVoiceSelectPending_ = -1;
     romVoiceSelectWaitSamples_ = kRomVoiceSelectWaitSamples;
-    if (hwChannelFilterTouched_.load(std::memory_order_relaxed))
+    const bool viaPanel = hwChannelFilterTouched_.load(std::memory_order_relaxed);
+    if (viaPanel) {
         board_.selectVoiceViaPanel(romVoiceSelectSent_);
-    if (!hwChannelFilterTouched_.load(std::memory_order_relaxed))
+        auxBoard_.selectVoiceViaPanel(romVoiceSelectSent_);
+    }
+    if (!viaPanel) {
         board_.selectVoiceNumber(romVoiceSelectSent_);
+        auxBoard_.selectVoiceNumber(romVoiceSelectSent_);
+    }
+    auxSyncSamples_ = auxSyncHoldSamples_;
 }
 
 // Automation can send dumps faster than the firmware reads them. A dump that arrives while the firmware
@@ -1088,9 +1248,14 @@ void OpenAmPss680Processor::sendPendingRomVoiceLocked() {
     romVoiceDumpWaitSamples_ = kRomDumpWaitSamples;
     const auto syx = pss680::Pss680Board::buildVoiceSysEx(bank, romVoiceDumpBytes_);
     board_.sendMidiMessage(syx.data(), syx.size());
+    auxBoard_.sendMidiMessage(syx.data(), syx.size());
     const auto st = board_.getPanelState();
     if (st.currentVoice < 250 || st.currentVoice > 254)
         board_.selectCustomVoiceBank(bank + 1);
+    const uint8_t auxVoice = auxBoard_.readSram(0x2585);
+    if (auxVoice < 250 || auxVoice > 254)
+        auxBoard_.selectCustomVoiceBank(bank + 1);
+    auxSyncSamples_ = auxSyncHoldSamples_;
 }
 
 void OpenAmPss680Processor::emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing) {
@@ -1151,12 +1316,14 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 
     const auto rt = rtSettings_.read();
     board_.setTurboMidi(rt.turboMidi);
+    auxBoard_.setTurboMidi(rt.turboMidi);
     syncStandaloneParamsFromApvtsLocked();
     drainUiCommandsLocked();
 
     const bool useHardwareRoms = board_.isLoaded();
-    board_.setMixLevels(standaloneFm_.getParam(pss680::ParamId::FmLevel),
-                        standaloneFm_.getParam(pss680::ParamId::DrumLevel));
+    const float fmMixLvl = standaloneFm_.getParam(pss680::ParamId::FmLevel);
+    board_.setMixLevels(fmMixLvl, standaloneFm_.getParam(pss680::ParamId::DrumLevel));
+    auxBoard_.setMixLevels(fmMixLvl, 0.0f);
     if (useHardwareRoms && rt.sendDawMidiClock) {
         double hostBpm = 120.0;
         bool hostPlaying = false;
@@ -1200,6 +1367,51 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             board_.renderAudioMulti(outL + start, rPtr,
                                     fmL ? fmL + start : nullptr, fmR ? fmR + start : nullptr,
                                     drL ? drL + start : nullptr, drR ? drR + start : nullptr, len);
+            const bool auxStep = auxBoard_.isLoaded()
+                && (romHeldCount_[1] > 0 || romSustainedCount_[1] > 0
+                    || auxBoard_.opu().activeVoiceMask() != 0
+                    || !auxBoard_.isInputIdle()
+                    || auxSyncSamples_ > 0 || auxTailSamples_ > 0);
+            if (!auxStep) {
+                auxPeakL_ *= 0.88f;
+                auxPeakR_ *= 0.88f;
+                if (auxPeakL_ < 1.0e-6f) auxPeakL_ = 0.0f;
+                if (auxPeakR_ < 1.0e-6f) auxPeakR_ = 0.0f;
+                return;
+            }
+            const int auxCap = static_cast<int>(auxScratchL_.size());
+            float chunkPeakL = 0.0f;
+            float chunkPeakR = 0.0f;
+            int done = 0;
+            while (done < len && auxCap > 0) {
+                const int chunk = std::min(len - done, auxCap);
+                float* aL = auxScratchL_.data();
+                float* aR = auxScratchR_.data();
+                auxBoard_.renderAudioMulti(aL, aR, nullptr, nullptr, nullptr, nullptr, chunk);
+                for (int i = 0; i < chunk; ++i) {
+                    const int dst = start + done + i;
+                    chunkPeakL = std::max(chunkPeakL, std::abs(aL[i]));
+                    chunkPeakR = std::max(chunkPeakR, std::abs(aR[i]));
+                    outL[dst] = softLimitMix(outL[dst] + aL[i]);
+                    if (rPtr)
+                        rPtr[done + i] = softLimitMix(rPtr[done + i] + aR[i]);
+                    if (fmL)
+                        fmL[dst] = softLimitMix(fmL[dst] + aL[i]);
+                    if (fmR)
+                        fmR[dst] = softLimitMix(fmR[dst] + aR[i]);
+                }
+                done += chunk;
+            }
+            auxPeakL_ = std::max(chunkPeakL, auxPeakL_ * 0.88f);
+            auxPeakR_ = std::max(chunkPeakR, auxPeakR_ * 0.88f);
+            if (!auxBoard_.isInputIdle())
+                auxSyncSamples_ = auxSyncHoldSamples_;
+            if (auxBoard_.isInputIdle() && auxSyncSamples_ > 0)
+                auxSyncSamples_ = std::max(0, auxSyncSamples_ - len);
+            if (auxBoard_.opu().activeVoiceMask() != 0)
+                auxTailSamples_ = auxTailHoldSamples_;
+            if (auxBoard_.opu().activeVoiceMask() == 0 && auxTailSamples_ > 0)
+                auxTailSamples_ = std::max(0, auxTailSamples_ - len);
             return;
         }
         standaloneFm_.renderAudioMulti(outL + start, rPtr,
@@ -1235,9 +1447,16 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         const int rawSize = msg.getRawDataSize();
         if (!raw || rawSize <= 0)
             return;
+        auto sendToBothBoards = [&](const uint8_t* data, size_t len) {
+            board_.sendMidiMessage(data, len);
+            if (auxBoard_.isLoaded()) {
+                auxBoard_.sendMidiMessage(data, len);
+                auxSyncSamples_ = auxSyncHoldSamples_;
+            }
+        };
         if (msg.isSysEx()) {
             if (useHardwareRoms)
-                board_.sendMidiMessage(raw, size_t(rawSize));
+                sendToBothBoards(raw, size_t(rawSize));
             pss680::VoicePatch vp;
             if (pss680::sysex::decode72(raw, size_t(rawSize), vp, true)) {
                 const auto lockedVp = applyLockedParamsToPatch(vp);
@@ -1263,7 +1482,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             if (useHardwareRoms) {
                 const bool zeroMode00 = (board_.pitchBendRange() == 0 && board_.readSram(0x3F80) == 0);
                 const uint8_t centered[3] = { raw[0], 0x00u, 0x40u };
-                board_.sendMidiMessage(zeroMode00 ? centered : raw, zeroMode00 ? 3u : size_t(rawSize));
+                sendToBothBoards(zeroMode00 ? centered : raw, zeroMode00 ? 3u : size_t(rawSize));
             }
             return;
         }
@@ -1281,9 +1500,13 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 modWheelAtomic_.store(0.0f, std::memory_order_relaxed);
                 standaloneFm_.resetAllControllers();
                 board_.setPitchBendNormalized(0.0f);
+                auxBoard_.setPitchBendNormalized(0.0f);
+                romSustainDown_ = false;
+                romSustainedCount_ = { 0, 0 };
+                romCcPortamento_ = false;
                 midiCc_.clearPerformance();
                 if (useHardwareRoms)
-                    board_.sendMidiMessage(raw, size_t(rawSize));
+                    sendToBothBoards(raw, size_t(rawSize));
                 return;
             }
             if (cc == 1) {
@@ -1294,28 +1517,33 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 if (midiCc_.applyCc(cc, val))
                     return;
                 if (useHardwareRoms)
-                    board_.sendMidiMessage(raw, size_t(rawSize));
+                    sendToBothBoards(raw, size_t(rawSize));
                 return;
             }
             if (cc == 64) {
                 const int effVal = rt.sustainInverted ? (127 - val) : val;
-                standaloneFm_.setSustainPedal(effVal >= 64);
+                const bool down = (effVal >= 64);
+                standaloneFm_.setSustainPedal(down);
+                if (!down && romSustainDown_)
+                    romSustainedCount_ = { 0, 0 };
+                romSustainDown_ = down;
                 if (useHardwareRoms) {
                     const uint8_t shaped[3] = { raw[0], 64u, uint8_t(effVal) };
-                    board_.sendMidiMessage(shaped, 3);
+                    sendToBothBoards(shaped, 3);
                 }
                 return;
             }
             if (cc == 65) {
-                standaloneFm_.setPortamentoSwitch(val >= 64);
+                romCcPortamento_ = (val >= 64);
+                standaloneFm_.setPortamentoSwitch(romCcPortamento_);
                 if (useHardwareRoms)
-                    board_.sendMidiMessage(raw, size_t(rawSize));
+                    sendToBothBoards(raw, size_t(rawSize));
                 return;
             }
             if (midiCc_.applyCc(cc, val))
                 return;
             if (useHardwareRoms)
-                board_.sendMidiMessage(raw, size_t(rawSize));
+                sendToBothBoards(raw, size_t(rawSize));
             return;
         }
         if (msg.isProgramChange()) {
@@ -1337,7 +1565,7 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             romVoiceSendPending_ = false;
             romVoiceSelectPending_ = -1;
             if (useHardwareRoms)
-                board_.sendMidiMessage(raw, size_t(rawSize));
+                sendToBothBoards(raw, size_t(rawSize));
             return;
         }
         if (msg.isNoteOn()) {
@@ -1347,18 +1575,58 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             const uint8_t vel = static_cast<uint8_t>(suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve));
             if (heldMidiMappedPitch_[size_t(inNote)] >= 0) {
                 const int oldPitch = heldMidiMappedPitch_[size_t(inNote)];
-                const uint8_t offOld[3] = { uint8_t(0x80u | (heldMidiChan_[size_t(inNote)] & 0x0Fu)), uint8_t(oldPitch), 0u };
-                if (useHardwareRoms)
-                    board_.sendMidiMessage(offOld, 3);
+                const int8_t oldOwner = heldMidiBoard_[size_t(inNote)];
+                const uint8_t oldCh = heldMidiChan_[size_t(inNote)] & 0x0Fu;
+                const uint8_t offOld[3] = { uint8_t(0x80u | oldCh), uint8_t(oldPitch), 0u };
+                if (useHardwareRoms) {
+                    if (oldOwner == 1) {
+                        auxBoard_.sendMidiMessage(offOld, 3);
+                        auxSyncSamples_ = auxSyncHoldSamples_;
+                        if (romHeldCount_[1] > 0) --romHeldCount_[1];
+                    }
+                    if (oldOwner != 1) {
+                        board_.sendMidiMessage(offOld, 3);
+                        if (oldOwner == 0 && oldCh != 15 && romHeldCount_[0] > 0) --romHeldCount_[0];
+                    }
+                }
                 standaloneFm_.noteOff(oldPitch);
+            }
+            int targetBoard = 0;
+            if (useHardwareRoms && auxBoard_.isLoaded()) {
+                const bool isDrumCh = (msg.getChannel() == 16);
+                const bool isAccompZone = ((hwSeqLeds_ & 0xC0u) != 0) && (mapped <= 54);
+                const bool isPorta = ((hwEffectLeds_ & 0x08u) != 0) || romCcPortamento_;
+                const int voiceMult = ((hwEffectLeds_ & 0x20u) != 0) ? 2 : 1;
+                auto countBits12 = [](uint16_t mask) {
+                    int n = 0;
+                    for (; mask != 0; mask = uint16_t(mask & (mask - 1)))
+                        ++n;
+                    return n;
+                };
+                const int load0 = std::max((romHeldCount_[0] + romSustainedCount_[0]) * voiceMult,
+                                           countBits12(board_.opu().activeVoiceMask()));
+                const int load1 = std::max((romHeldCount_[1] + romSustainedCount_[1]) * voiceMult,
+                                           countBits12(auxBoard_.opu().activeVoiceMask()));
+                if (!isDrumCh && !isAccompZone && (!isPorta || load0 >= pss680::Ym3420Opu::kNumVoices) && load1 < load0)
+                    targetBoard = 1;
             }
             heldMidiMappedPitch_[size_t(inNote)] = int8_t(mapped);
             heldMidiChan_[size_t(inNote)] = uint8_t((msg.getChannel() - 1) & 0x0F);
+            heldMidiBoard_[size_t(inNote)] = int8_t(targetBoard);
 
             if (useHardwareRoms) {
                 const uint8_t shaped[3] = { raw[0], uint8_t(mapped & 0x7F), vel };
-                midiOut_.hostNoteOn(shaped, sampleOffset, sampleRate_);
-                board_.sendMidiMessage(shaped, 3);
+                if (targetBoard == 1) {
+                    auxBoard_.sendMidiMessage(shaped, 3);
+                    auxSyncSamples_ = auxSyncHoldSamples_;
+                    ++romHeldCount_[1];
+                }
+                if (targetBoard == 0) {
+                    midiOut_.hostNoteOn(shaped, sampleOffset, sampleRate_);
+                    board_.sendMidiMessage(shaped, 3);
+                    if (msg.getChannel() != 16)
+                        ++romHeldCount_[0];
+                }
             }
             if (!useHardwareRoms)
                 standaloneFm_.noteOn(mapped, vel);
@@ -1371,13 +1639,33 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         if (msg.isNoteOff(true)) {
             const int inNote = std::clamp(msg.getNoteNumber(), 0, 127);
             int releasePitch = heldMidiMappedPitch_[size_t(inNote)];
+            const int8_t owner = heldMidiBoard_[size_t(inNote)];
+            const uint8_t heldCh = heldMidiChan_[size_t(inNote)] & 0x0Fu;
             if (releasePitch < 0)
                 releasePitch = inNote;
             heldMidiMappedPitch_[size_t(inNote)] = -1;
+            heldMidiBoard_[size_t(inNote)] = -1;
 
             if (useHardwareRoms) {
                 const uint8_t shaped[3] = { raw[0], uint8_t(releasePitch & 0x7F), raw[2] };
-                board_.sendMidiMessage(shaped, 3);
+                if (owner == 1) {
+                    auxBoard_.sendMidiMessage(shaped, 3);
+                    auxSyncSamples_ = auxSyncHoldSamples_;
+                    if (romHeldCount_[1] > 0) --romHeldCount_[1];
+                    if (romSustainDown_) ++romSustainedCount_[1];
+                }
+                if (owner == 0) {
+                    board_.sendMidiMessage(shaped, 3);
+                    if (heldCh != 15 && romHeldCount_[0] > 0) --romHeldCount_[0];
+                    if (heldCh != 15 && romSustainDown_) ++romSustainedCount_[0];
+                }
+                if (owner < 0) {
+                    board_.sendMidiMessage(shaped, 3);
+                    if (auxBoard_.isLoaded() && (auxBoard_.opu().activeVoiceMask() != 0 || romSustainedCount_[1] > 0)) {
+                        auxBoard_.sendMidiMessage(shaped, 3);
+                        auxSyncSamples_ = auxSyncHoldSamples_;
+                    }
+                }
             }
             if (!useHardwareRoms)
                 standaloneFm_.noteOff(releasePitch);
@@ -1387,8 +1675,14 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 midiKeysDown_[size_t(k)] = false;
             return;
         }
-        if (useHardwareRoms)
+        if (useHardwareRoms) {
+            // Mirror channel voice messages (e.g., Aftertouch) only; never send system realtime/clock to auxBoard_.
+            if (raw[0] < 0xF0u) {
+                sendToBothBoards(raw, size_t(rawSize));
+                return;
+            }
             board_.sendMidiMessage(raw, size_t(rawSize));
+        }
     };
 
     int pos = 0;
@@ -1408,6 +1702,8 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             romVoiceDumpWaitSamples_ = board_.readCustomVoice(romVoiceDumpBank_) == romVoiceDumpBytes_
                                            ? 0 : romVoiceDumpWaitSamples_ - numSamples;
         const auto hwSt = board_.getPanelState();
+        hwSeqLeds_ = hwSt.seqLeds;
+        hwEffectLeds_ = hwSt.effectLeds;
         if (romVoiceSelectWaitSamples_ > 0)
             romVoiceSelectWaitSamples_ = hwSt.currentVoice == romVoiceSelectSent_ ? 0
                                                                                   : romVoiceSelectWaitSamples_ - numSamples;
@@ -1615,6 +1911,8 @@ void OpenAmPss680Processor::uiSelectBankAndPatch(int bankIdx, int patchIdx) {
                 for (uint8_t b : syx)
                     (void)sysexTxFifo_.push(b);
                 board_.selectCustomVoiceBank(targetSlot + 1);
+                auxBoard_.selectCustomVoiceBank(targetSlot + 1);
+                auxSyncSamples_ = auxSyncHoldSamples_;
             }
         }
         setPatchDisplayNameLocked(entry.name.c_str());
@@ -1785,10 +2083,14 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                 juce::MemoryBlock mb;
                 if (decodeBlob(nvramB64, mb) && mb.getSize() == pss680::Pss680Board::kSramSize) {
                     board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+                    auxBoard_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
                     if (board_.isLoaded()) {
                         board_.reset(false);
+                        auxBoard_.reset(false);
                         midiOut_.reset();
                         board_.bootUntilReady();
+                        auxBoard_.bootUntilReady();
+                        resetRomPolyTrackingLocked();
                     }
                 }
             }
@@ -1796,8 +2098,13 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
             bool liveRestored = false;
             if (liveB64.isNotEmpty()) {
                 juce::MemoryBlock mb;
-                if (decodeBlob(liveB64, mb))
+                if (decodeBlob(liveB64, mb)) {
                     liveRestored = board_.loadLiveEditState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+                    auxBoard_.loadLiveEditState(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+                    resetRomPolyTrackingLocked();
+                    if (auxBoard_.isLoaded())
+                        auxSyncSamples_ = auxSyncHoldSamples_;
+                }
             }
 
             currentProgram_.store(savedProg, std::memory_order_relaxed);
@@ -1846,8 +2153,11 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
             masterVolume_.store(apvts_.getRawParameterValue("master_volume")->load(), std::memory_order_relaxed);
 
             // Only send selectVoiceNumber when live state didn't already restore a Custom Bank (250..254).
-            if (board_.isLoaded() && !liveRestored)
+            if (board_.isLoaded() && !liveRestored) {
                 board_.selectVoiceNumber(savedProg);
+                auxBoard_.selectVoiceNumber(savedProg);
+                auxSyncSamples_ = auxSyncHoldSamples_;
+            }
             // Keep the restored values. Ignore a waiting firmware report and the reports that the restore causes.
             romRestoreSettleSamples_ = board_.isLoaded() ? kRomRestoreSettleSamples : 0;
             pendingApvtsSync_.store(false, std::memory_order_release);
@@ -2074,6 +2384,7 @@ void OpenAmPss680Processor::uiSetPitchBend(float bipolarMinus1ToPlus1) {
         pitchBendUi_ = v;
         standaloneFm_.setPitchBend(v);
         board_.setPitchBendNormalized(v);
+        auxBoard_.setPitchBendNormalized(v);
         publishSnapshotLocked();
     }
 }
@@ -2342,10 +2653,14 @@ bool OpenAmPss680Processor::importNvramBackup(const juce::File& file) {
         return false;
     std::lock_guard<std::mutex> lock(boardMutex_);
     board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+    auxBoard_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
     if (board_.isLoaded()) {
         board_.reset(false);
+        auxBoard_.reset(false);
         midiOut_.reset();
         board_.bootUntilReady();
+        auxBoard_.bootUntilReady();
+        resetRomPolyTrackingLocked();
     }
     publishSnapshotLocked();
     lastSession_.markDirty();
@@ -2416,7 +2731,7 @@ suite::HardwareRomInfo OpenAmPss680Processor::buildHardwareRomInfo() const {
         ? "65C02 + YM3420BF + YM3419B Hardware Mode"
         : "Standalone YM3420BF FM Mode (259 Open-Web Presets)";
     info.dspTelemetry = juce::String::formatted(
-        "YM3420BF 12v FM + Stereo Chorus | CPU Load %.1f%%", lastCpuPct_);
+        "2x YM3420BF 24v FM + Stereo Chorus | CPU Load %.1f%%", lastCpuPct_);
     return info;
 }
 
@@ -2811,8 +3126,13 @@ void OpenAmPss680Processor::applyPatchStateBlock(const juce::MemoryBlock& mb, bo
 
     std::lock_guard<std::mutex> lock(boardMutex_);
     midiCc_.clearPerformance();
-    if (const auto* lb = t.getProperty("live").getBinaryData(); lb != nullptr && lb->getSize() > 0)
+    if (const auto* lb = t.getProperty("live").getBinaryData(); lb != nullptr && lb->getSize() > 0) {
         board_.loadLiveEditState(static_cast<const uint8_t*>(lb->getData()), lb->getSize());
+        auxBoard_.loadLiveEditState(static_cast<const uint8_t*>(lb->getData()), lb->getSize());
+        resetRomPolyTrackingLocked();
+        if (auxBoard_.isLoaded())
+            auxSyncSamples_ = auxSyncHoldSamples_;
+    }
     if (const auto* vp = t.getProperty("vp33").getBinaryData(); vp != nullptr && vp->getSize() == 33) {
         pss680::VoicePatch restored;
         std::memcpy(restored.bytes.data(), vp->getData(), 33);
@@ -2827,6 +3147,8 @@ void OpenAmPss680Processor::applyPatchStateBlock(const juce::MemoryBlock& mb, bo
             for (uint8_t b : syx)
                 (void)sysexTxFifo_.push(b);
             board_.selectCustomVoiceBank(bank + 1);
+            auxBoard_.selectCustomVoiceBank(bank + 1);
+            auxSyncSamples_ = auxSyncHoldSamples_;
         }
     }
     if (t.hasProperty("bank"))

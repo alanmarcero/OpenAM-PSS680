@@ -8,12 +8,13 @@
 
 namespace pss680 {
 
-// Pure C++17 standalone 12-voice FM + Stereo Chorus + fallback percussion engine.
+// Pure C++17 standalone 24-voice FM (2x YM3420BF) + Stereo Chorus + fallback percussion engine.
 // Drives real Ym3420Opu hardware silicon directly from 33-byte Format 00H patches
 // whenever proprietary ROMs are not supplied.
 class Pss680StandaloneFmEngine {
 public:
-    static constexpr int kNumVoices = Ym3420Opu::kNumVoices;
+    static constexpr int kNumChips  = 2;
+    static constexpr int kNumVoices = kNumChips * Ym3420Opu::kNumVoices;
 
     Pss680StandaloneFmEngine();
 
@@ -65,7 +66,9 @@ public:
                           int numSamples);
 
     Pss680Board::PanelState getPanelState() const;
-    const Ym3420Opu& opu() const noexcept { return opu_; }
+    const Ym3420Opu& opu(int chipIdx = 0) const noexcept {
+        return opu_[static_cast<size_t>(std::clamp(chipIdx, 0, kNumChips - 1))];
+    }
 
 private:
     struct VoiceSlot {
@@ -105,7 +108,7 @@ private:
     void renderSynthDrumsSample(float& outL, float& outR);
     void updateDisplayStrings(Pss680Board::PanelState& st) const;
 
-    Ym3420Opu opu_;
+    std::array<Ym3420Opu, kNumChips> opu_{};
     StereoChorus chorus_;
     VoicePatch patch_{};
     std::array<VoicePatch, 5> userBanks_{};

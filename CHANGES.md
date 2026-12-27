@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.10
+- Raised FM polyphony to 24 voices in both Standalone FM mode (dual `YM3420BF` chips) and Hardware ROM mode (dual stacked `Pss680Board` instances with least-busy note routing, note-to-board release tracking, lazy idle stepping on board 1, and identical single-voice gain).
+- Expanded the live FM telemetry mask and Editor Deck voice meter to 24 voices.
+- Verified Windows VST3 bundle binary presence and non-zero size before archiving in CI.
+
 ## 2.0.9
 - Corrected Auto Accompaniment panel labels (`NORMAL`, `SINGLE FINGER`, `FINGERED`), raised `75%` zoom `VOICE LIST` and `STYLE LIST` legibility, and added toast hints for ROM-only and unwired controls.
 - Implemented standalone no-ROM MIDI Mode, Receive Channel Filter, and Transmit Channel / Bulk Dump LED workflows without double-applying button presses.

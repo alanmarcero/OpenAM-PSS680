@@ -149,7 +149,8 @@ void Pss680StandaloneFmEngine::prepare(double hostSampleRate) {
 }
 
 void Pss680StandaloneFmEngine::reset() {
-    opu_.reset();
+    for (auto& chip : opu_)
+        chip.reset();
     chorus_.setEnabled(fxChorus_);
     chorus_.reset();
     slots_.fill(VoiceSlot{});
@@ -303,10 +304,6 @@ float Pss680StandaloneFmEngine::getParam(ParamId id) const noexcept {
 }
 
 void Pss680StandaloneFmEngine::writeGlobalLfoRegs() {
-    opu_.writeReg(0x16, patch_.bytes[19]);
-    opu_.writeReg(0x1E, uint8_t(lfoWave_ & 3));
-    opu_.writeReg(0x17, uint8_t(patch_.bytes[18] & 0x7Fu)); // AMD
-
     // Combine base patch vibrato (ramped by VDT) with live CC 1 Mod Wheel depth.
     double maxVdtScale = 1.0;
     const int vdt = patch_.bytes[22] & 0x7F;
@@ -323,26 +320,35 @@ void Pss680StandaloneFmEngine::writeGlobalLfoRegs() {
     const double basePmd = fxVibrato_ ? (double(patch_.bytes[17] & 0x7Fu) * maxVdtScale) : 0.0;
     const double modPmd = double(modWheel_) * 96.0;
     const int effPmd = std::clamp(int(std::lround(basePmd + modPmd)), 0, 127);
-    opu_.writeReg(0x17, uint8_t(0x80u | uint8_t(effPmd)));
+    for (auto& chip : opu_) {
+        chip.writeReg(0x16, patch_.bytes[19]);
+        chip.writeReg(0x1E, uint8_t(lfoWave_ & 3));
+        chip.writeReg(0x17, uint8_t(patch_.bytes[18] & 0x7Fu)); // AMD
+        chip.writeReg(0x17, uint8_t(0x80u | uint8_t(effPmd)));
+    }
 }
 
 void Pss680StandaloneFmEngine::writeVoicePitch(int voiceIdx, double fractionalMidiNote) {
-    const int g = voiceIdx >> 1;
-    const uint8_t sBit = (voiceIdx & 1) != 0 ? 0x80u : 0x00u;
+    auto& chip = opu_[static_cast<size_t>(voiceIdx / Ym3420Opu::kNumVoices)];
+    const int localIdx = voiceIdx % Ym3420Opu::kNumVoices;
+    const int g = localIdx >> 1;
+    const uint8_t sBit = (localIdx & 1) != 0 ? 0x80u : 0x00u;
     const double fineSemis = double(transpose_) + double(tuning_) * (3.13 / 100.0)
                            + double(pitchBend_) * double(pitchBendRange_);
     uint16_t fnum = 0;
     uint8_t block = 0;
     computeFnumBlock(fractionalMidiNote + fineSemis, fnum, block);
-    opu_.writeReg(uint8_t(0x28 + g), uint8_t(sBit | ((fnum >> 6) & 0x1Fu)));
-    opu_.writeReg(uint8_t(0x30 + g), uint8_t(sBit | (fnum & 0x3Fu)));
-    opu_.writeReg(uint8_t(0x38 + g), uint8_t(sBit | (((fnum >> 11) & 0x03u) << 5) | ((block & 0x07u) << 2)));
+    chip.writeReg(uint8_t(0x28 + g), uint8_t(sBit | ((fnum >> 6) & 0x1Fu)));
+    chip.writeReg(uint8_t(0x30 + g), uint8_t(sBit | (fnum & 0x3Fu)));
+    chip.writeReg(uint8_t(0x38 + g), uint8_t(sBit | (((fnum >> 11) & 0x03u) << 5) | ((block & 0x07u) << 2)));
 }
 
 void Pss680StandaloneFmEngine::writeVoicePatchRegs(int voiceIdx, int midiNote, int velocity) {
-    const int g = voiceIdx >> 1;
-    const uint8_t sBit = (voiceIdx & 1) != 0 ? 0x80u : 0x00u;
-    const uint8_t opBase = uint8_t(((voiceIdx & 1) != 0 ? 0x10 : 0x00) + g);
+    auto& chip = opu_[static_cast<size_t>(voiceIdx / Ym3420Opu::kNumVoices)];
+    const int localIdx = voiceIdx % Ym3420Opu::kNumVoices;
+    const int g = localIdx >> 1;
+    const uint8_t sBit = (localIdx & 1) != 0 ? 0x80u : 0x00u;
+    const uint8_t opBase = uint8_t(((localIdx & 1) != 0 ? 0x10 : 0x00) + g);
     const auto& b = patch_.bytes;
 
     // Ensure Mod Wheel (CC 1) yields audible vibrato even on patches whose PMS is 0.
@@ -352,8 +358,8 @@ void Pss680StandaloneFmEngine::writeVoicePatchRegs(int voiceIdx, int midiNote, i
     const uint8_t ams = b[16] & 0x03u;
     const uint8_t fb = (b[15] >> 3) & 0x07u;
 
-    opu_.writeReg(uint8_t(0x18 + g), uint8_t(sBit | (pms << 4) | ams));
-    opu_.writeReg(uint8_t(0x20 + g), uint8_t(sBit | 0x40u | (fb << 3)));
+    chip.writeReg(uint8_t(0x18 + g), uint8_t(sBit | (pms << 4) | ams));
+    chip.writeReg(uint8_t(0x20 + g), uint8_t(sBit | 0x40u | (fb << 3)));
 
     const uint8_t modTl = applyLksAndVelocity(b[3], b[5], midiNote, velocity, false);
     const uint8_t carTl = applyLksAndVelocity(b[4], b[6], midiNote, velocity, true);
@@ -363,27 +369,28 @@ void Pss680StandaloneFmEngine::writeVoicePatchRegs(int voiceIdx, int midiNote, i
     const uint8_t carRr = fxSustain_ ? uint8_t(b[21] & 0x0Fu) : uint8_t(b[14] & 0x0Fu);
 
     // Operator 0 (Modulator)
-    opu_.writeReg(uint8_t(0x40 + opBase), b[1]);
-    opu_.writeReg(uint8_t(0x60 + opBase), uint8_t((modTl & 0x7Fu) | revBit));
-    opu_.writeReg(uint8_t(0x80 + opBase), b[7]);
-    opu_.writeReg(uint8_t(0xA0 + opBase), b[9]);
-    opu_.writeReg(uint8_t(0xC0 + opBase), b[11]);
-    opu_.writeReg(uint8_t(0xE0 + opBase), uint8_t((b[13] & 0xF0u) | modRr));
+    chip.writeReg(uint8_t(0x40 + opBase), b[1]);
+    chip.writeReg(uint8_t(0x60 + opBase), uint8_t((modTl & 0x7Fu) | revBit));
+    chip.writeReg(uint8_t(0x80 + opBase), b[7]);
+    chip.writeReg(uint8_t(0xA0 + opBase), b[9]);
+    chip.writeReg(uint8_t(0xC0 + opBase), b[11]);
+    chip.writeReg(uint8_t(0xE0 + opBase), uint8_t((b[13] & 0xF0u) | modRr));
 
     // Operator 1 (Carrier)
-    opu_.writeReg(uint8_t(0x48 + opBase), b[2]);
-    opu_.writeReg(uint8_t(0x68 + opBase), uint8_t((carTl & 0x7Fu) | revBit));
-    opu_.writeReg(uint8_t(0x88 + opBase), b[8]);
-    opu_.writeReg(uint8_t(0xA8 + opBase), b[10]);
-    opu_.writeReg(uint8_t(0xC8 + opBase), b[12]);
-    opu_.writeReg(uint8_t(0xE8 + opBase), uint8_t((b[14] & 0xF0u) | carRr));
+    chip.writeReg(uint8_t(0x48 + opBase), b[2]);
+    chip.writeReg(uint8_t(0x68 + opBase), uint8_t((carTl & 0x7Fu) | revBit));
+    chip.writeReg(uint8_t(0x88 + opBase), b[8]);
+    chip.writeReg(uint8_t(0xA8 + opBase), b[10]);
+    chip.writeReg(uint8_t(0xC8 + opBase), b[12]);
+    chip.writeReg(uint8_t(0xE8 + opBase), uint8_t((b[14] & 0xF0u) | carRr));
 }
 
 int Pss680StandaloneFmEngine::allocateVoiceSlot(int midiNote) {
     // 1. Prefer silent/off slot
     for (int i = 0; i < kNumVoices; ++i) {
         const auto& s = slots_[static_cast<size_t>(i)];
-        if (!s.active || opu_.voice(i).op[1].egState == Ym3420Opu::EgState::kOff)
+        const auto& chip = opu_[static_cast<size_t>(i / Ym3420Opu::kNumVoices)];
+        if (!s.active || chip.voice(i % Ym3420Opu::kNumVoices).op[1].egState == Ym3420Opu::EgState::kOff)
             return i;
     }
     // 2. Reuse released slot with same note
@@ -412,13 +419,15 @@ int Pss680StandaloneFmEngine::allocateVoiceSlot(int midiNote) {
 
 void Pss680StandaloneFmEngine::triggerSingleSlot(int slotIdx, int midiNote, int velocity,
                                                  bool isDuetChild, int parentNote) {
-    const int g = slotIdx >> 1;
-    const uint8_t offMask = (slotIdx & 1) != 0 ? 0x18u : 0x60u;
+    auto& chip = opu_[static_cast<size_t>(slotIdx / Ym3420Opu::kNumVoices)];
+    const int localIdx = slotIdx % Ym3420Opu::kNumVoices;
+    const int g = localIdx >> 1;
+    const uint8_t offMask = (localIdx & 1) != 0 ? 0x18u : 0x60u;
     const int mateIdx = slotIdx ^ 1;
     const bool mateOn = slots_[static_cast<size_t>(mateIdx)].keyDown
                         || slots_[static_cast<size_t>(mateIdx)].sustained;
     // Key-off the target sub-voice first so retrigger resets attack cleanly.
-    opu_.writeReg(0x08, uint8_t((mateOn ? offMask : 0x00u) | uint8_t(g)));
+    chip.writeReg(0x08, uint8_t((mateOn ? offMask : 0x00u) | uint8_t(g)));
 
     VoiceSlot& s = slots_[static_cast<size_t>(slotIdx)];
     const bool portaActive = (fxPortamento_ || ccPortamento_) && hasLastNote_ && !isDuetChild;
@@ -438,9 +447,9 @@ void Pss680StandaloneFmEngine::triggerSingleSlot(int slotIdx, int midiNote, int 
     writeVoicePatchRegs(slotIdx, midiNote, s.velocity);
     writeVoicePitch(slotIdx, s.currentNote);
 
-    const uint8_t myMask = (slotIdx & 1) != 0 ? 0x60u : 0x18u;
+    const uint8_t myMask = (localIdx & 1) != 0 ? 0x60u : 0x18u;
     const uint8_t combinedMask = uint8_t(myMask | (mateOn ? offMask : 0x00u));
-    opu_.writeReg(0x08, uint8_t(combinedMask | uint8_t(g)));
+    chip.writeReg(0x08, uint8_t(combinedMask | uint8_t(g)));
 }
 
 void Pss680StandaloneFmEngine::releaseSingleSlot(int slotIdx) {
@@ -448,12 +457,14 @@ void Pss680StandaloneFmEngine::releaseSingleSlot(int slotIdx) {
     s.keyDown = false;
     s.sustained = false;
 
-    const int g = slotIdx >> 1;
+    auto& chip = opu_[static_cast<size_t>(slotIdx / Ym3420Opu::kNumVoices)];
+    const int localIdx = slotIdx % Ym3420Opu::kNumVoices;
+    const int g = localIdx >> 1;
     const int mateIdx = slotIdx ^ 1;
     const bool mateOn = slots_[static_cast<size_t>(mateIdx)].keyDown
                         || slots_[static_cast<size_t>(mateIdx)].sustained;
     const uint8_t mateMask = (mateIdx & 1) != 0 ? 0x60u : 0x18u;
-    opu_.writeReg(0x08, uint8_t((mateOn ? mateMask : 0x00u) | uint8_t(g)));
+    chip.writeReg(0x08, uint8_t((mateOn ? mateMask : 0x00u) | uint8_t(g)));
 }
 
 void Pss680StandaloneFmEngine::noteOn(int midiNote, int velocity) {
@@ -502,10 +513,13 @@ void Pss680StandaloneFmEngine::allNotesOff(bool immediateSilence) {
         if (immediateSilence)
             slots_[static_cast<size_t>(i)].active = false;
     }
-    for (int g = 0; g < 6; ++g)
-        opu_.writeReg(0x08, uint8_t(g));
+    for (auto& chip : opu_) {
+        for (int g = 0; g < 6; ++g)
+            chip.writeReg(0x08, uint8_t(g));
+    }
     if (immediateSilence) {
-        opu_.allKeysOff(true);
+        for (auto& chip : opu_)
+            chip.allKeysOff(true);
         drumVoices_.fill(SynthDrumVoice{});
         chorus_.reset();
         std::memset(fmHist_, 0, sizeof(fmHist_));
@@ -531,12 +545,14 @@ void Pss680StandaloneFmEngine::setModWheel(float norm0To1) {
         const auto& s = slots_[static_cast<size_t>(i)];
         if (!s.active)
             continue;
-        const int g = i >> 1;
-        const uint8_t sBit = (i & 1) != 0 ? 0x80u : 0x00u;
+        auto& chip = opu_[static_cast<size_t>(i / Ym3420Opu::kNumVoices)];
+        const int localIdx = i % Ym3420Opu::kNumVoices;
+        const int g = localIdx >> 1;
+        const uint8_t sBit = (localIdx & 1) != 0 ? 0x80u : 0x00u;
         uint8_t pms = (patch_.bytes[16] >> 4) & 0x07u;
         if (modWheel_ > 0.01f && pms < 3)
             pms = 3;
-        opu_.writeReg(uint8_t(0x18 + g), uint8_t(sBit | (pms << 4) | (patch_.bytes[16] & 0x03u)));
+        chip.writeReg(uint8_t(0x18 + g), uint8_t(sBit | (pms << 4) | (patch_.bytes[16] & 0x03u)));
     }
 }
 
@@ -645,7 +661,8 @@ void Pss680StandaloneFmEngine::updateActiveVoicesControlRate(double dtSec) {
         if (!s.active)
             continue;
         s.ageSec += dtSec;
-        if (opu_.voice(i).op[1].egState == Ym3420Opu::EgState::kOff && !s.keyDown && !s.sustained) {
+        const auto& chip = opu_[static_cast<size_t>(i / Ym3420Opu::kNumVoices)];
+        if (chip.voice(i % Ym3420Opu::kNumVoices).op[1].egState == Ym3420Opu::EgState::kOff && !s.keyDown && !s.sustained) {
             s.active = false;
             continue;
         }
@@ -689,7 +706,8 @@ void Pss680StandaloneFmEngine::renderAudioMulti(float* mainL, float* mainR,
         fmPhaseAccum_ += fmStep;
         while (fmPhaseAccum_ >= 1.0) {
             fmPhaseAccum_ -= 1.0;
-            const float filt = stepBq(recon2_, stepBq(recon1_, opu_.clockSample()));
+            const float fmSum = opu_[0].clockSample() + opu_[1].clockSample();
+            const float filt = stepBq(recon2_, stepBq(recon1_, fmSum));
             fmHist_[0] = fmHist_[1]; fmHist_[1] = fmHist_[2]; fmHist_[2] = fmHist_[3]; fmHist_[3] = filt;
         }
 
@@ -977,9 +995,11 @@ Pss680Board::PanelState Pss680StandaloneFmEngine::getPanelState() const {
     st.voiceSelectMode = voiceSelectMode_;
     st.pitchBendAdc = uint8_t(std::clamp(int(std::lround(64.0f + pitchBend_ * 52.0f)), 0, 127));
 
-    st.activeFmVoices = opu_.activeVoiceMask();
-    for (int i = 0; i < 12; ++i)
-        st.fmVoiceLevels[static_cast<size_t>(i)] = opu_.voiceLevel(i);
+    st.activeFmVoices = uint32_t(opu_[0].activeVoiceMask()) | (uint32_t(opu_[1].activeVoiceMask()) << 12);
+    for (int i = 0; i < kNumVoices; ++i) {
+        const auto& chip = opu_[static_cast<size_t>(i / Ym3420Opu::kNumVoices)];
+        st.fmVoiceLevels[static_cast<size_t>(i)] = chip.voiceLevel(i % Ym3420Opu::kNumVoices);
+    }
 
     uint8_t drumMask = 0;
     for (int i = 0; i < 8; ++i) {

@@ -585,6 +585,35 @@ int runFullUiTests() {
                 const auto fmSegments = signedSegments(signedFm);
                 std::printf("    TRANSPOSE 0, 1, -1, -12 and TUNING 0, -16 segments:\n      ROM    %s\n      no ROM %s\n", romSegments.c_str(), fmSegments.c_str());
                 check(romSegments == fmSegments, "With no ROM, TRANSPOSE and TUNING show signed values as the firmware does");
+
+                // 3k. Hardware ROM mode stacks 2 boards for 24-voice polyphony while keeping board 1 idle on 1 note.
+                auto polyRom = romProc();
+                polyRom->uiSelectBankAndPatch(0, 99); // Sine Wave (sustained)
+                pumpBlocks(*polyRom, 30);
+                juce::MidiBuffer oneOn;
+                oneOn.addEvent(juce::MidiMessage::noteOn(1, 69, uint8_t(110)), 0);
+                const float onePeak = pumpBlocks(*polyRom, 12, &oneOn);
+                const uint32_t oneMask = polyRom->getUiSnapshot().panel.activeFmVoices;
+                juce::MidiBuffer oneOff;
+                oneOff.addEvent(juce::MidiMessage::noteOff(1, 69), 0);
+                pumpBlocks(*polyRom, 40, &oneOff);
+
+                juce::MidiBuffer chord24On;
+                for (int n = 48; n < 72; ++n)
+                    chord24On.addEvent(juce::MidiMessage::noteOn(1, n, uint8_t(100)), 0);
+                const float chord24Peak = pumpBlocks(*polyRom, 20, &chord24On);
+                const uint32_t chord24Mask = polyRom->getUiSnapshot().panel.activeFmVoices;
+                juce::MidiBuffer chord24Off;
+                for (int n = 48; n < 72; ++n)
+                    chord24Off.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+                pumpBlocks(*polyRom, 60, &chord24Off);
+                const uint32_t after24Mask = polyRom->getUiSnapshot().panel.activeFmVoices;
+                std::printf("    ROM 24-voice: single=0x%06X (peak=%.4f) chord24=0x%06X (peak=%.4f) released=0x%06X\n",
+                            oneMask, onePeak, chord24Mask, chord24Peak, after24Mask);
+                check((oneMask & 0x0FFFu) != 0u && (oneMask >> 12) == 0u && onePeak > 0.05f,
+                      "ROM single note stays on board 0 while board 1 remains idle");
+                check(chord24Mask == 0x00FFFFFFu && chord24Peak > 0.2f && after24Mask == 0u,
+                      "ROM mode plays 24 simultaneous voices across both boards and releases cleanly");
             }
         }
 

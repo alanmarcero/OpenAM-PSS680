@@ -313,34 +313,34 @@ void Pss680EditorDeck::drawTelemetryBay(juce::Graphics& g, juce::Rectangle<float
     g.setColour(pal::kLedRedCore);
     g.strokePath(pL, juce::PathStrokeType(1.4f));
 
-    // 12-Voice YM3420BF meter strip
+    // 24-Voice dual YM3420BF meter strip
     const float fmY = scope.getBottom() + 14.0f;
     g.setColour(pal::kSilkGold);
     g.setFont(res_.condensedBold(10.0f));
-    g.drawText("YM3420BF 12-VOICE FM", int(r.getX() + 12.0f), int(fmY - 12.0f), 170, 12, juce::Justification::centredLeft, false);
+    g.drawText("YM3420BF 24-VOICE FM", int(r.getX() + 12.0f), int(fmY - 12.0f), 170, 12, juce::Justification::centredLeft, false);
 
-    const float barW = 14.0f;
-    const float barGap = 4.0f;
+    const float barW = 7.0f;
+    const float barGap = 2.0f;
     const float barH = 34.0f;
-    for (int v = 0; v < 12; ++v) {
+    for (int v = 0; v < 24; ++v) {
         const juce::Rectangle<float> br(r.getX() + 12.0f + float(v) * (barW + barGap), fmY + 2.0f, barW, barH);
         g.setColour(juce::Colour(0xFF0B0D11));
-        g.fillRoundedRectangle(br, 2.0f);
+        g.fillRoundedRectangle(br, 1.5f);
         const float lvl = std::clamp(snap.panel.fmVoiceLevels[size_t(v)], 0.0f, 1.0f);
         const bool active = (snap.panel.activeFmVoices & (1u << v)) != 0 || lvl > 0.02f;
         if (active) {
             const float fh = std::max(3.0f, br.getHeight() * lvl);
-            const juce::Rectangle<float> fillR(br.getX() + 1.0f, br.getBottom() - fh, br.getWidth() - 2.0f, fh);
+            const juce::Rectangle<float> fillR(br.getX() + 0.8f, br.getBottom() - fh, br.getWidth() - 1.6f, fh);
             // 3-tier GaAsP red optical bloom matching faceplate display & LEDs
             g.setColour(pal::kLedRedHalo.withAlpha(0.26f));
-            g.fillRoundedRectangle(fillR.expanded(2.0f, 1.5f), 2.5f);
+            g.fillRoundedRectangle(fillR.expanded(1.5f, 1.5f), 2.0f);
             g.setColour(pal::kLedRedLit);
-            g.fillRoundedRectangle(fillR, 1.5f);
+            g.fillRoundedRectangle(fillR, 1.0f);
             g.setColour(pal::kLedRedCore.withAlpha(0.75f));
-            g.fillRect(fillR.getX() + 1.5f, fillR.getY() + 1.0f, fillR.getWidth() - 3.0f, std::min(3.5f, fh * 0.45f));
+            g.fillRect(fillR.getX() + 1.0f, fillR.getY() + 1.0f, fillR.getWidth() - 2.0f, std::min(3.5f, fh * 0.45f));
         }
         g.setColour(juce::Colour(0xFF2B313D));
-        g.drawRoundedRectangle(br, 2.0f, 0.8f);
+        g.drawRoundedRectangle(br, 1.5f, 0.7f);
     }
 
     // 8-Channel YM3419B PCM percussion strip
@@ -360,8 +360,8 @@ void Pss680EditorDeck::drawTelemetryBay(juce::Graphics& g, juce::Rectangle<float
     g.setColour(pal::kSilkMuted);
     g.setFont(res_.mono(9.5f));
     const juce::String modeTxt = snap.romsLoaded
-        ? "HW MODE: XE416D00 65C02 + YM3420BF + YM3419B"
-        : "STANDALONE: YM3420BF 12V SILICON + STEREO CHORUS";
+        ? "HW MODE: 2x XE416D00 65C02 + 24V YM3420BF + YM3419B"
+        : "STANDALONE: 2x YM3420BF 24V SILICON + STEREO CHORUS";
     g.drawText(modeTxt, int(r.getX() + 12.0f), int(r.getBottom() - 20.0f), int(r.getWidth() - 24.0f), 14,
                juce::Justification::centredLeft, true);
 }

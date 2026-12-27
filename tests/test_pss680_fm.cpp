@@ -522,6 +522,60 @@ int main() {
               "FM Level and Drum Level steps ramp in over the first samples");
     }
 
+    // 11. 24-voice polyphony in Standalone FM Engine without stealing, with unchanged single-voice loudness
+    {
+        check(Pss680StandaloneFmEngine::kNumVoices == 24, "Pss680StandaloneFmEngine exposes 24 FM voices");
+
+        Pss680StandaloneFmEngine eng;
+        eng.prepare(48000.0);
+        VoicePatch vp = VoicePatch::makeDefault(0);
+        vp.bytes[3] = 127;  // Modulator silent
+        vp.bytes[4] = 16;   // Audible sustained carrier
+        vp.bytes[8] = 0x3F; // Instant attack
+        vp.bytes[10] = 0x00;
+        vp.bytes[12] = 0x00;
+        vp.bytes[14] = 0x0F; // Fast release
+        eng.setVoicePatch(vp, false);
+        eng.setParam(ParamId::FxChorus, 0.0f);
+        eng.setParam(ParamId::FxReverb, 0.0f);
+        eng.setParam(ParamId::FxSustain, 0.0f);
+        eng.setParam(ParamId::FxDuet, 0.0f);
+
+        std::vector<float> bufL(4096), bufR(4096);
+        eng.noteOn(60, 120);
+        eng.renderAudioMulti(bufL.data(), bufR.data(), nullptr, nullptr, nullptr, nullptr, 4096);
+        const auto singleMask = eng.getPanelState().activeFmVoices;
+        float singlePeak = 0.0f;
+        for (float s : bufL)
+            singlePeak = std::max(singlePeak, std::abs(s));
+
+        eng.allNotesOff(true);
+        for (int i = 0; i < 24; ++i)
+            eng.noteOn(48 + i, 110);
+        eng.renderAudioMulti(bufL.data(), bufR.data(), nullptr, nullptr, nullptr, nullptr, 4096);
+        const auto polyState = eng.getPanelState();
+
+        bool polyFinite = true;
+        float polyPeak = 0.0f;
+        for (size_t i = 0; i < bufL.size(); ++i) {
+            if (!std::isfinite(bufL[i]) || !std::isfinite(bufR[i]))
+                polyFinite = false;
+            polyPeak = std::max(polyPeak, std::max(std::abs(bufL[i]), std::abs(bufR[i])));
+        }
+        std::printf("  24-voice standalone FM: singleMask=0x%06X singlePeak=%.4f polyMask=0x%06X polyPeak=%.4f\n",
+                    singleMask, singlePeak, polyState.activeFmVoices, polyPeak);
+        check(singleMask == 0x000001u && singlePeak > 0.1f && singlePeak < 0.88f,
+              "Single note activates only chip 0 voice 0 at unchanged loudness");
+        check(polyState.activeFmVoices == 0x00FFFFFFu && polyFinite && polyPeak > 0.2f && polyPeak <= 1.0f,
+              "24 simultaneous notes play without stealing and produce finite non-silent audio");
+
+        for (int i = 0; i < 24; ++i)
+            eng.noteOff(48 + i);
+        for (int pass = 0; pass < 8; ++pass)
+            eng.renderAudioMulti(bufL.data(), bufR.data(), nullptr, nullptr, nullptr, nullptr, 4096);
+        check(eng.getPanelState().activeFmVoices == 0u, "Releasing all 24 notes decays all voices to off");
+    }
+
     std::printf("=== Standalone FM & Silicon Result: %s (%d failures) ===\n",
                 gFails == 0 ? "PASS" : "FAIL", gFails);
     return gFails == 0 ? 0 : 1;
