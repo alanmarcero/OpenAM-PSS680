@@ -744,6 +744,8 @@ int runFullUiTests() {
         };
 
         verifyGeometryAndText("Collapsed faceplate geometry pairwise non-overlap");
+        check(ed->panel().getBottom() == ed->getHeight() - OpenAmPss680Editor::kFooterH,
+              "Collapsed editor reserves full 20 px version footer below faceplate");
 
         // Right-click & Alt-click on EDITOR toggle MUST NOT expand editor!
         {
@@ -757,6 +759,8 @@ int runFullUiTests() {
         }
         ed->setSize(OpenAmPss680Editor::kWidth, OpenAmPss680Editor::kExpandedH);
         verifyGeometryAndText("Expanded Full FM Editor Deck geometry pairwise non-overlap");
+        check(ed->panel().getBottom() == ed->getHeight() - OpenAmPss680Editor::kFooterH,
+              "Expanded editor reserves full 20 px version footer below FM Editor Deck");
 
         // 7. Every-control-slot Mouse Sweep + strict 1:1 GestureRecorder + Shift fine + deltaY==0 guard
         {
@@ -1902,14 +1906,17 @@ int runFullUiTests() {
                     proc.uiSetParamValue(pss680::ParamId::PitchBendRange, 1.0f);
                 }
 
-                // Compact 720x360 overlay scaling, Esc dismissal, and MenuGuard right-click/Alt-click protection
+                // Compact minimum-size overlay scaling, Esc dismissal, and MenuGuard right-click/Alt-click protection
                 {
+                    const int minH = juce::roundToInt(720.0 * double(OpenAmPss680Editor::kCollapsedH)
+                                                      / double(OpenAmPss680Editor::kWidth));
                     ed->panel().setExpanded(false);
-                    ed->setSize(720, 360);
+                    ed->setSize(720, minH);
                     ed->setBrowserOverlayVisible(true);
                     auto* br = ed->patchBrowserOverlay();
                     const auto brFit = br ? ed->getLocalArea(br, br->getLocalBounds()) : juce::Rectangle<int>{};
-                    const bool browserFitsMin = br != nullptr && brFit.getRight() <= 720 && brFit.getBottom() <= 360;
+                    const bool browserFitsMin = br != nullptr && brFit.getRight() <= 720
+                                                && brFit.getBottom() <= minH - OpenAmPss680Editor::kFooterH;
 
                     auto countProtectedButtons = [](juce::Component& root) {
                         int tested = 0;
@@ -1946,7 +1953,8 @@ int runFullUiTests() {
                     ed->setSettingsOverlayVisible(true);
                     auto* sd = ed->settingsDialogOverlay();
                     const auto sdFit = sd ? ed->getLocalArea(sd, sd->getLocalBounds()) : juce::Rectangle<int>{};
-                    const bool settingsFitsMin = sd != nullptr && sdFit.getRight() <= 720 && sdFit.getBottom() <= 360;
+                    const bool settingsFitsMin = sd != nullptr && sdFit.getRight() <= 720
+                                                 && sdFit.getBottom() <= minH - OpenAmPss680Editor::kFooterH;
                     int sdBtns = 0;
                     int sdFires = 0;
                     if (sd != nullptr) {
@@ -1963,7 +1971,7 @@ int runFullUiTests() {
 
                     ed->setSize(OpenAmPss680Editor::kWidth, OpenAmPss680Editor::kCollapsedH);
                     check(browserFitsMin && settingsFitsMin && escClosesBrowser && escClosesSettings,
-                          "PatchBrowser and ExtendedSettings overlays scale cleanly into 720x360 and dismiss on Escape");
+                          "PatchBrowser and ExtendedSettings overlays scale cleanly above footer at minimum size and dismiss on Escape");
                     check(brBtns >= 35 && brFires == 0 && sdBtns >= 20 && sdFires == 0,
                           "Right-click and Alt-click are suppressed across all PatchBrowser and ExtendedSettings buttons");
 

@@ -12,8 +12,9 @@ class OpenAmPss680Editor : public juce::AudioProcessorEditor,
                            private juce::Timer {
 public:
     static constexpr int kWidth          = pss680ui::Pss680Panel::kLogicalW;
-    static constexpr int kCollapsedH     = pss680ui::Pss680Panel::kCollapsedH;
-    static constexpr int kExpandedH      = pss680ui::Pss680Panel::kExpandedH;
+    static constexpr int kFooterH        = 20;
+    static constexpr int kCollapsedH     = pss680ui::Pss680Panel::kCollapsedH + kFooterH;
+    static constexpr int kExpandedH      = pss680ui::Pss680Panel::kExpandedH + kFooterH;
     static constexpr int kHeight         = kCollapsedH;
 
     explicit OpenAmPss680Editor(OpenAmPss680Processor& proc);

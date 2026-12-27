@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.11
+- Added a 20 px bottom version footer bar across collapsed and expanded editor views displaying the plugin version (`v2.0.11`) clear of the bottom-right resize grip and faceplate controls.
+
 ## 2.0.10
 - Raised FM polyphony to 24 voices in both Standalone FM mode (dual `YM3420BF` chips) and Hardware ROM mode (dual stacked `Pss680Board` instances with least-busy note routing, note-to-board release tracking, lazy idle stepping on board 1, and identical single-voice gain).
 - Expanded the live FM telemetry mask and Editor Deck voice meter to 24 voices.

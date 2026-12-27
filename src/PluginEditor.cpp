@@ -61,7 +61,7 @@ void OpenAmPss680Editor::syncOverlayFocusState() {
 
 int OpenAmPss680Editor::computeFittedWidth(int currentWidth, int logicalW, int logicalH) {
     int maxW = 2880;
-    int maxH = 2440;
+    int maxH = kExpandedH * 2;
     if (auto* disp = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
         const auto area = disp->userArea;
         if (area.getWidth() >= 720 && area.getHeight() >= 480) {
@@ -309,6 +309,18 @@ void OpenAmPss680Editor::timerCallback() {
 
 void OpenAmPss680Editor::paint(juce::Graphics& g) {
     g.fillAll(pss680ui::pal::kStudioBg);
+
+    const auto footer = getLocalBounds().removeFromBottom(kFooterH);
+    g.setColour(pss680ui::pal::kTopBarBg);
+    g.fillRect(footer);
+    g.setColour(pss680ui::pal::kTopBarBorder);
+    g.fillRect(footer.getX(), footer.getY(), footer.getWidth(), 1);
+
+    g.setColour(pss680ui::pal::kSilkMuted.withAlpha(0.85f));
+    g.setFont(juce::Font(juce::FontOptions(11.0f)));
+    g.drawText("v" JucePlugin_VersionString,
+               footer.reduced(8, 1).withTrimmedRight(18),
+               juce::Justification::centredRight, false);
 }
 
 void OpenAmPss680Editor::paintOverChildren(juce::Graphics& g) {
@@ -328,12 +340,12 @@ void OpenAmPss680Editor::paintOverChildren(juce::Graphics& g) {
 
 void OpenAmPss680Editor::resized() {
     proc_.setSavedEditorSize(getWidth(), getHeight());
-    const auto area = getLocalBounds();
-    panel_.setBounds(area);
+    const auto contentArea = getLocalBounds().withTrimmedBottom(kFooterH);
+    panel_.setBounds(contentArea);
 
     const int topBarPx = juce::roundToInt(double(pss680ui::Pss680Panel::kTopBarH)
-                                          * double(getHeight()) / double(panel_.logicalHeight()));
-    const auto overlayArea = area.withTrimmedTop(topBarPx);
+                                          * double(contentArea.getHeight()) / double(panel_.logicalHeight()));
+    const auto overlayArea = contentArea.withTrimmedTop(topBarPx);
     auto fitOverlay = [&](juce::Component& c, int minW, int minH) {
         c.setTransform({});
         if (overlayArea.getWidth() >= minW && overlayArea.getHeight() >= minH) {
