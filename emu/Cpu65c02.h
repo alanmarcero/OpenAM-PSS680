@@ -31,6 +31,14 @@ public:
         writeFn_ = std::move(wr);
     }
 
+    void setFastMemory(uint8_t* lowRam0000, uint8_t* sram2000,
+                       const uint8_t* bankRom4000, const uint8_t* fixedRom8000) noexcept {
+        fastLowRam_ = lowRam0000;
+        fastSram2000_ = sram2000;
+        fastBank4000_ = bankRom4000;
+        fastRom8000_ = fixedRom8000;
+    }
+
     void reset();
     void setIrqLine(bool asserted) { irqLine_ = asserted; }
     void triggerNmi() { nmiPending_ = true; }
@@ -51,8 +59,30 @@ public:
     uint64_t totalCycles = 0;
 
 private:
-    inline uint8_t rd(uint16_t addr) const { return readFn_(addr); }
-    inline void    wr(uint16_t addr, uint8_t val) const { writeFn_(addr, val); }
+    inline uint8_t rd(uint16_t addr) const {
+        if (addr >= 0x8000u && fastRom8000_ != nullptr)
+            return fastRom8000_[addr - 0x8000u];
+        if (addr < 0x0200u && fastLowRam_ != nullptr)
+            return fastLowRam_[addr];
+        if (addr >= 0x4000u && addr < 0x8000u && fastBank4000_ != nullptr)
+            return fastBank4000_[addr - 0x4000u];
+        if (addr >= 0x2000u && addr < 0x4000u && fastSram2000_ != nullptr)
+            return fastSram2000_[addr - 0x2000u];
+        return readFn_(addr);
+    }
+    inline void wr(uint16_t addr, uint8_t val) const {
+        if (addr < 0x0200u && fastLowRam_ != nullptr) {
+            fastLowRam_[addr] = val;
+            return;
+        }
+        if (addr >= 0x2000u && addr < 0x4000u && fastSram2000_ != nullptr) {
+            fastSram2000_[addr - 0x2000u] = val;
+            return;
+        }
+        if (addr >= 0x4000u && fastRom8000_ != nullptr)
+            return;
+        writeFn_(addr, val);
+    }
     inline uint16_t rd16(uint16_t addr) const {
         return uint16_t(rd(addr)) | (uint16_t(rd(uint16_t(addr + 1))) << 8);
     }
@@ -75,6 +105,10 @@ private:
     void doCmp(uint8_t reg, uint8_t val);
     int  doBranch(bool cond);
 
+    uint8_t* fastLowRam_ = nullptr;
+    uint8_t* fastSram2000_ = nullptr;
+    const uint8_t* fastBank4000_ = nullptr;
+    const uint8_t* fastRom8000_ = nullptr;
     ReadFn  readFn_;
     WriteFn writeFn_;
     bool    irqLine_    = false;

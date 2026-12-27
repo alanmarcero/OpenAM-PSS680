@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.12
+- Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `65C02` direct ROM/RAM fast-memory paths across both stacked boards, added bounded audio-thread lock spin-retry, and eliminated 30 Hz UI timer `boardMutex_` locks.
+
 ## 2.0.11
 - Added a 20 px bottom version footer bar across collapsed and expanded editor views displaying the plugin version (`v2.0.11`) clear of the bottom-right resize grip and faceplate controls.
 

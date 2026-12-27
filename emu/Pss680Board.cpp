@@ -40,6 +40,7 @@ Pss680Board::Pss680Board() {
     cpu_.setBus(
         [this](uint16_t addr) -> uint8_t { return busRead(addr); },
         [this](uint16_t addr, uint8_t val) { busWrite(addr, val); });
+    cpu_.setFastMemory(internalRam_.data(), sram_.data(), nullptr, nullptr);
     chorus_.prepare(hostSampleRate_);
 }
 
@@ -164,8 +165,12 @@ void Pss680Board::reset(bool clearNvram) {
     chorus_.setEnabled(false);
     chorus_.reset();
 
-    if (romsLoaded_)
+    cpu_.setFastMemory(internalRam_.data(), sram_.data(), nullptr, nullptr);
+    if (romsLoaded_) {
+        const uint8_t* romBase = progRom_.data();
+        cpu_.setFastMemory(internalRam_.data(), sram_.data(), romBase + size_t(romBank_) * 0x4000u, romBase);
         cpu_.reset();
+    }
 }
 
 void Pss680Board::bootUntilReady(int maxMs) {
@@ -320,6 +325,8 @@ void Pss680Board::busWrite(uint16_t addr, uint8_t val) {
     if (addr >= 0x1800u && addr < 0x1820u) {
         if (addr == 0x1800u) {
             romBank_ = val & 0x0Fu;
+            if (romsLoaded_)
+                cpu_.setFastMemory(internalRam_.data(), sram_.data(), progRom_.data() + size_t(romBank_) * 0x4000u, progRom_.data());
             return;
         }
         if (addr == 0x1801u) {
@@ -912,20 +919,25 @@ Pss680Board::PanelState Pss680Board::getPanelState() const {
 }
 
 std::vector<uint8_t> Pss680Board::saveLiveEditState() const {
-    // Store TC5565 SRAM + safe metadata only; never snapshot live 65C02 stack ($0000-$01FF) or romBank_.
-    std::vector<uint8_t> out;
-    out.reserve(12 + kSramSize);
-    out.insert(out.end(), std::begin(kLiveStateMagic), std::end(kLiveStateMagic));
-    out.push_back(kLiveStateVersion);
-    out.push_back(readSram(0x2585)); // activeVoice (0..99 or 250..254)
-    out.push_back(readSram(0x2586)); // activeStyle
-    out.push_back(readSram(0x25AC)); // activeTempo
-    out.push_back(readSram(0x3F7F) & 0x03u); // drumPadSet
-    out.push_back(dispRegs_[10]);    // effectLeds
-    out.push_back(portD_);           // bit 0 = Stereo Chorus
-    out.push_back(pitchBendAdc_);
-    out.insert(out.end(), sram_.begin(), sram_.end());
+    std::vector<uint8_t> out(kLiveEditSize);
+    copyLiveEditState(out.data());
     return out;
+}
+
+void Pss680Board::copyLiveEditState(uint8_t* dst) const noexcept {
+    // Store TC5565 SRAM + safe metadata only; never snapshot live 65C02 stack ($0000-$01FF) or romBank_.
+    if (dst == nullptr)
+        return;
+    std::memcpy(dst, kLiveStateMagic, 4);
+    dst[4] = kLiveStateVersion;
+    dst[5] = readSram(0x2585);
+    dst[6] = readSram(0x2586);
+    dst[7] = readSram(0x25AC);
+    dst[8] = readSram(0x3F7F) & 0x03u;
+    dst[9] = dispRegs_[10];
+    dst[10] = portD_;
+    dst[11] = pitchBendAdc_;
+    std::memcpy(dst + 12, sram_.data(), kSramSize);
 }
 
 bool Pss680Board::loadLiveEditState(const uint8_t* data, size_t size) {

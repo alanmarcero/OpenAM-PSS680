@@ -278,6 +278,9 @@ private:
         int activeEditBank = 0;
         int activeBankIdx = 0;
         int activePatchIdx = 0;
+        pss680::VoicePatch standalonePatch{};
+        float standaloneVibrato = 0.0f;
+        float standaloneSustain = 0.0f;
         char patchDisplayName[96]{};
         char statusText[160]{};
     };
@@ -378,7 +381,7 @@ private:
     std::array<const MidiCcMapping::Entry*, pss680::kParamCount> ccEntries_{};
     const MidiCcMapping::Entry* ccMasterVolume_ = nullptr;
     std::array<float, pss680::kParamCount> lastEffectiveVals_{};
-    bool effectiveValsInit_ = false;
+    std::atomic<bool> effectiveValsInit_{ false };
     bool romVoiceSendPending_ = false;
     int romVoiceDumpBank_ = 0;
     int romVoiceDumpWaitSamples_ = 0;

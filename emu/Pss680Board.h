@@ -45,6 +45,7 @@ public:
     static constexpr size_t kProgRomSize = 262144; // 256 KB (16 x 16 KB banks)
     static constexpr size_t kWaveRomSize = 262144; // 256 KB (32 PCM waves)
     static constexpr size_t kSramSize    = 8192;   // 8 KB ($2000..$3FFF)
+    static constexpr size_t kLiveEditSize = 12 + kSramSize;
     static constexpr int    kCpuCyclesPerFmSample = 32;
 
     struct PanelState {
@@ -156,6 +157,7 @@ public:
     const std::array<uint8_t, kSramSize>& sram() const { return sram_; }
     void loadSram(const uint8_t* data, size_t size);
     std::vector<uint8_t> saveLiveEditState() const;
+    void copyLiveEditState(uint8_t* dst) const noexcept;
     bool loadLiveEditState(const uint8_t* data, size_t size);
 
     PanelState getPanelState() const;

@@ -7,6 +7,9 @@
 #include <cstdio>
 #include <cstring>
 #include <sstream>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 namespace {
 
@@ -414,23 +417,17 @@ void OpenAmPss680Processor::syncApvtsFromVoicePatch(const pss680::VoicePatch& pa
 // The next sync is a full resync, so it does not press the effect buttons in ROM mode.
 void OpenAmPss680Processor::publishVoiceEffects() {
     syncingParams_.store(true, std::memory_order_release);
-    float vibrato = 0.0f;
-    float sustain = 0.0f;
-    {
-        std::lock_guard<std::mutex> lock(boardMutex_);
-        vibrato = standaloneFm_.getParam(pss680::ParamId::FxVibrato);
-        sustain = standaloneFm_.getParam(pss680::ParamId::FxSustain);
-        effectiveValsInit_ = false;
-    }
-    setParamSynced(apvts_, "fx_vibrato", vibrato);
-    setParamSynced(apvts_, "fx_sustain", sustain);
+    const auto pod = snapPodBuf_.read();
+    effectiveValsInit_.store(false, std::memory_order_release);
+    setParamSynced(apvts_, "fx_vibrato", pod.standaloneVibrato);
+    setParamSynced(apvts_, "fx_sustain", pod.standaloneSustain);
     syncingParams_.store(false, std::memory_order_release);
 }
 
 void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
     if (syncingParams_.load(std::memory_order_acquire))
         return;
-    const bool first = !effectiveValsInit_;
+    const bool first = !effectiveValsInit_.load(std::memory_order_acquire);
     const bool hw = board_.isLoaded();
     pss680::Pss680Board::PanelState hwPanel{};
     pss680::Pss680Board::PanelState auxPanel{};
@@ -504,7 +501,7 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
             }
         }
     }
-    effectiveValsInit_ = true;
+    effectiveValsInit_.store(true, std::memory_order_release);
     sendPendingRomVoiceLocked();
 }
 
@@ -584,6 +581,9 @@ void OpenAmPss680Processor::publishSnapshotLocked() {
     pod.activeEditBank = activeEditBank_.load(std::memory_order_relaxed);
     pod.activeBankIdx = activeBankIdx_.load(std::memory_order_relaxed);
     pod.activePatchIdx = activePatchIdx_.load(std::memory_order_relaxed);
+    pod.standalonePatch = standaloneFm_.activePatch();
+    pod.standaloneVibrato = standaloneFm_.getParam(pss680::ParamId::FxVibrato);
+    pod.standaloneSustain = standaloneFm_.getParam(pss680::ParamId::FxSustain);
     copyCString(pod.patchDisplayName, patchDisplayNameBuf_);
     copyCString(pod.statusText, statusTextBuf_);
     pod.padGlow = padGlow_;
@@ -1298,9 +1298,23 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         return;
     }
 
-    // Clear incoming MIDI on try_to_lock miss so incoming notes never echo to MIDI OUT.
+    // Clear incoming MIDI on try_to_lock miss after bounded pause-spin so incoming notes never echo to MIDI OUT.
     // Keep the events for the next block so a note-off is never lost.
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    int retry = 0;
+    while (!lock.owns_lock() && retry < 8) {
+        int spin = 0;
+        while (spin < 64) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+            _mm_pause();
+#elif defined(__aarch64__)
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+            ++spin;
+        }
+        (void)lock.try_lock();
+        ++retry;
+    }
     if (!lock.owns_lock()) {
         for (const auto metadata : midiMessages)
             deferredMidi_.addEvent(metadata.data, metadata.numBytes, 0);
@@ -1943,26 +1957,30 @@ void OpenAmPss680Processor::getStateInformation(juce::MemoryBlock& destData) {
     root.setProperty("version", 3, nullptr);
     root.addChild(apvts_.copyState(), -1, nullptr);
 
-    std::vector<uint8_t> liveEdit;
+    std::vector<uint8_t> liveEdit(pss680::Pss680Board::kLiveEditSize);
     std::array<uint8_t, pss680::Pss680Board::kSramSize> sram{};
     pss680::VoicePatch activeVp{};
     suite::ExtendedSettings extCopy;
+    juce::String romPathCopy;
+    char patchNameCopy[96]{};
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         sram = board_.sram();
-        liveEdit = board_.saveLiveEditState();
+        board_.copyLiveEditState(liveEdit.data());
         activeVp = standaloneFm_.activePatch();
         extCopy = extSettings_;
-        root.setProperty("romPath", loadedRomPath_, nullptr);
-        root.setProperty("program", currentProgram_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("activeBank", activeBankIdx_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("activePatch", activePatchIdx_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("activeEditBank", activeEditBank_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("patchDisplayName", juce::String(patchDisplayNameBuf_), nullptr);
-        root.setProperty("editorWidth", savedEditorW_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("editorExpanded", savedEditorExpanded_.load(std::memory_order_relaxed), nullptr);
+        romPathCopy = loadedRomPath_;
+        std::memcpy(patchNameCopy, patchDisplayNameBuf_, sizeof(patchNameCopy));
     }
+    root.setProperty("romPath", romPathCopy, nullptr);
+    root.setProperty("program", currentProgram_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("activeBank", activeBankIdx_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("activePatch", activePatchIdx_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("activeEditBank", activeEditBank_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("patchDisplayName", juce::String(patchNameCopy), nullptr);
+    root.setProperty("editorWidth", savedEditorW_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("editorExpanded", savedEditorExpanded_.load(std::memory_order_relaxed), nullptr);
     root.setProperty("tc5565_nvram_b64", juce::Base64::toBase64(sram.data(), sram.size()), nullptr);
     root.setProperty("liveEditB64", juce::Base64::toBase64(liveEdit.data(), liveEdit.size()), nullptr);
     root.setProperty("activeVoice33B64", juce::Base64::toBase64(activeVp.bytes.data(), activeVp.bytes.size()), nullptr);
@@ -2148,7 +2166,7 @@ void OpenAmPss680Processor::setStateInformation(const void* data, int sizeInByte
                 midiCc_.clearPerformance();
             // The SRAM and the engine have the voice. A full resync keeps the User Banks.
             if (liveRestored && patchRestored)
-                effectiveValsInit_ = false;
+                effectiveValsInit_.store(false, std::memory_order_release);
             syncStandaloneParamsFromApvtsLocked();
             masterVolume_.store(apvts_.getRawParameterValue("master_volume")->load(), std::memory_order_relaxed);
 
@@ -2453,27 +2471,22 @@ void OpenAmPss680Processor::timerCallback() {
 void OpenAmPss680Processor::syncPendingUiStateOnMessageThread() {
     if (!pendingApvtsSync_.exchange(false, std::memory_order_acq_rel))
         return;
-    publishVoiceEffects();
-    pss680::VoicePatch vp;
-    int bankIdx = 0;
-    int prog = 0;
-    {
-        std::lock_guard<std::mutex> lock(boardMutex_);
-        vp = standaloneFm_.activePatch();
-        bankIdx = activeBankIdx_.load(std::memory_order_relaxed);
-        prog = currentProgram_.load(std::memory_order_relaxed);
-    }
+    const auto pod = snapPodBuf_.read();
+    const int bankIdx = activeBankIdx_.load(std::memory_order_relaxed);
+    const int prog = currentProgram_.load(std::memory_order_relaxed);
     syncingParams_.store(true, std::memory_order_release);
-    for (const auto& sp : pss680::kParamSpecs) {
+    setParamSynced(apvts_, "fx_vibrato", pod.standaloneVibrato);
+    setParamSynced(apvts_, "fx_sustain", pod.standaloneSustain);
+    size_t spIdx = 0;
+    while (spIdx < pss680::kParamSpecs.size()) {
+        const auto& sp = pss680::kParamSpecs[spIdx];
         if (sp.inVoicePatch)
-            setParamSynced(apvts_, sp.apvtsId, float(pss680::readPatchParam(vp, sp.id)));
+            setParamSynced(apvts_, sp.apvtsId, float(pss680::readPatchParam(pod.standalonePatch, sp.id)));
+        ++spIdx;
     }
     if (bankIdx == 0 && prog >= 0 && prog < 100)
         setParamSynced(apvts_, "voice", float(prog));
-    {
-        std::lock_guard<std::mutex> lock(boardMutex_);
-        effectiveValsInit_ = false;
-    }
+    effectiveValsInit_.store(false, std::memory_order_release);
     syncingParams_.store(false, std::memory_order_release);
 }
 
@@ -3058,16 +3071,20 @@ juce::MemoryBlock OpenAmPss680Processor::capturePatchStateBlock() {
     juce::ValueTree t("PSS680Patch");
     t.setProperty("version", 3, nullptr);
     t.addChild(apvts_.copyState(), -1, nullptr);
+    std::vector<uint8_t> live(pss680::Pss680Board::kLiveEditSize);
+    pss680::VoicePatch vp{};
+    char patchNameCopy[96]{};
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
-        const auto live = board_.saveLiveEditState();
-        const auto vp = standaloneFm_.activePatch();
-        t.setProperty("live", juce::MemoryBlock(live.data(), live.size()), nullptr);
-        t.setProperty("vp33", juce::MemoryBlock(vp.bytes.data(), vp.bytes.size()), nullptr);
-        t.setProperty("bank", activeBankIdx_.load(std::memory_order_relaxed), nullptr);
-        t.setProperty("patch", activePatchIdx_.load(std::memory_order_relaxed), nullptr);
-        t.setProperty("name", juce::String(patchDisplayNameBuf_), nullptr);
+        board_.copyLiveEditState(live.data());
+        vp = standaloneFm_.activePatch();
+        std::memcpy(patchNameCopy, patchDisplayNameBuf_, sizeof(patchNameCopy));
     }
+    t.setProperty("live", juce::MemoryBlock(live.data(), live.size()), nullptr);
+    t.setProperty("vp33", juce::MemoryBlock(vp.bytes.data(), vp.bytes.size()), nullptr);
+    t.setProperty("bank", activeBankIdx_.load(std::memory_order_relaxed), nullptr);
+    t.setProperty("patch", activePatchIdx_.load(std::memory_order_relaxed), nullptr);
+    t.setProperty("name", juce::String(patchNameCopy), nullptr);
     juce::MemoryBlock mb;
     juce::MemoryOutputStream mos(mb, false);
     t.writeToStream(mos);

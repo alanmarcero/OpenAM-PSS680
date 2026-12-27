@@ -46,6 +46,9 @@ else()
     target_compile_options(pss680_core PUBLIC -iquote "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_options(pss680_core PRIVATE -O3 -Wall -Wextra)
 endif()
+if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(pss680_core PRIVATE /O2 /clang:-O3)
+endif()
 
 option(PSS680_BUILD_TESTS "Build 65C02, YM3420/YM3419, SysEx, Params, and FM tests" ON)
 if(PSS680_BUILD_TESTS)
@@ -183,6 +186,10 @@ if(PSS680_BUILD_PLUGIN)
         PUBLIC
             juce::juce_recommended_config_flags)
 
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(OpenAMPSS680 PUBLIC /O2 /clang:-O3)
+    endif()
+
     openam_configure_audio_drivers(OpenAMPSS680)
     openam_attach_low_latency_standalone(OpenAMPSS680 "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
     openam_add_clap_target(OpenAMPSS680 "com.alanmarcero.openampss680" instrument synthesizer polyphonic stereo)
@@ -215,6 +222,9 @@ if(PSS680_BUILD_PLUGIN)
             juce::juce_gui_extra
             $<$<PLATFORM_ID:Linux>:atomic>
             juce::juce_recommended_config_flags)
+        if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(OpenAmPss680Shot PRIVATE /O2 /clang:-O3)
+        endif()
         add_test(NAME pss680_ui_suite_checks COMMAND OpenAmPss680Shot --demo --norom --test-ui)
     endif()
 endif()
