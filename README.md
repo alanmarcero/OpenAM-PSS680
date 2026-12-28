@@ -4,7 +4,7 @@ Cross-platform hardware-level emulator of the **1988 PSS-680 "Music Station"** 2
 
 ![OpenAM-PSS680 1988 hardware faceplate](docs/screenshots/preview.png)
 
-[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
 ## Two Operating Modes: Cold-Boot Standalone FM or BYOR Hardware ROM
 
