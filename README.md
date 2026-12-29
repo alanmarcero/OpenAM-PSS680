@@ -92,9 +92,8 @@ On Windows with LLVM `clang-cl`, Ninja, and `xwin`:
 ./build/test_pss680_fm     # 259-voice audio sweep @ 44.1/48/96 kHz, DT2, RYP7 half-speed, state safety
 ```
 
-## License & Attribution
+## License
 
-- Core emulation and UI source code: [MIT License](LICENSE).
-- Shared commercial suite headers (`cmake/OpenAMSuite.cmake`, `src/suite/*.h`): Mozilla Public License 2.0 (`MPL-2.0`).
-- Embedded UI fonts (`fonts/OFL-*.txt`): SIL Open Font License 1.1 (`Archivo`, `JetBrains Mono`, `Michroma`).
-- Pre-bundled community and historical `.syx` banks (`presets/`): excluded from the MIT/MPL code grants; see [presets/README.md](presets/README.md) for full upstream attribution.
+Distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Bundled UI fonts under `fonts/` are licensed under the SIL Open Font License 1.1 (`fonts/OFL-*.txt`).
+
+- Historical/community third-party `.syx` banks under `presets/` are excluded from the AGPL-3.0 source grant; see [`presets/README.md`](presets/README.md).
