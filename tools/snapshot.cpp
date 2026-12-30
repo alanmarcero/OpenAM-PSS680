@@ -2046,6 +2046,78 @@ int runFullUiTests() {
                     }
                 }
             }
+
+            // 11j. Interactive MIDI Learn: arm, ignore CC 120/121/123, capture CC 64 and CC 65,
+            //      immediate apply, flushHostNotification, unlearn, Esc banner cancel, and Voice/Style context menus.
+            {
+                proc.uiSetParamValue(pss680::ParamId::Op1Mul, 3.0f);
+                pumpBlocks(proc, 1);
+                auto* mulParam = proc.apvts().getParameter("op1_mul");
+                const int baseChildren = ed->getNumChildComponents();
+                proc.midiCc().startLearn("op1_mul", ed.get());
+                const bool armedOk = proc.midiCc().isLearning("op1_mul")
+                                     && mulParam != nullptr
+                                     && proc.midiCc().learningDisplayName() == mulParam->getName(64)
+                                     && ed->getNumChildComponents() == baseChildren + 1;
+
+                juce::MidiBuffer modeMsgs;
+                modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+                modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 1);
+                modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 2);
+                pumpBlocks(proc, 1, &modeMsgs);
+                const bool ignoredModeMsgs = proc.midiCc().isLearning("op1_mul")
+                                             && proc.midiCc().assignment("op1_mul") == -1;
+
+                juce::MidiBuffer learnCc64;
+                learnCc64.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+                pumpBlocks(proc, 1, &learnCc64);
+                const bool learnedCc64 = !proc.midiCc().isLearning()
+                                         && proc.midiCc().assignment("op1_mul") == 64
+                                         && proc.midiCc().hasMapping(64)
+                                         && int(std::lround(proc.uiGetParamValue(pss680::ParamId::Op1Mul))) == 15
+                                         && proc.midiCc().flushHostNotification()
+                                         && !proc.midiCc().flushHostNotification();
+
+                proc.midiCc().startLearn("op1_mul", ed.get());
+                juce::MidiBuffer learnCc65;
+                learnCc65.addEvent(juce::MidiMessage::controllerEvent(1, 65, 0), 0);
+                pumpBlocks(proc, 1, &learnCc65);
+                const bool learnedCc65 = !proc.midiCc().isLearning()
+                                         && proc.midiCc().assignment("op1_mul") == 65
+                                         && proc.midiCc().hasMapping(65)
+                                         && int(std::lround(proc.uiGetParamValue(pss680::ParamId::Op1Mul))) == 0
+                                         && proc.midiCc().flushHostNotification()
+                                         && !proc.midiCc().hasMapping(64);
+
+                proc.midiCc().assignCc("op1_mul", -1);
+                pumpBlocks(proc, 1);
+                const bool unlearnedOk = proc.midiCc().assignment("op1_mul") == -1
+                                         && !proc.midiCc().hasMapping(65)
+                                         && int(std::lround(proc.uiGetParamValue(pss680::ParamId::Op1Mul))) == 3;
+
+                proc.midiCc().startLearn("op1_mul", ed.get());
+                const bool escHandled = ed->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+                const bool cancelledOk = escHandled
+                                         && !proc.midiCc().isLearning()
+                                         && ed->getNumChildComponents() == baseChildren;
+
+                const auto voicePt = ed->panel().fromLogical(ed->panel().hitZoneRect("sel_voice").getCentre());
+                ed->panel().mouseDown(makeMouseEvent(ed->panel(), voicePt, juce::ModifierKeys::rightButtonModifier));
+                const bool voiceMenuOk = ed->panel().openMenuCount() == 1;
+                juce::PopupMenu::dismissAllActiveMenus();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil(450);
+
+                const auto stylePt = ed->panel().fromLogical(ed->panel().hitZoneRect("sel_style").getCentre());
+                ed->panel().mouseDown(makeMouseEvent(ed->panel(), stylePt, juce::ModifierKeys::rightButtonModifier));
+                const bool styleMenuOk = ed->panel().openMenuCount() == 1;
+                juce::PopupMenu::dismissAllActiveMenus();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil(450);
+
+                proc.uiSetParamValue(pss680::ParamId::Op1Mul, 1.0f);
+                check(armedOk && ignoredModeMsgs && learnedCc64 && learnedCc65
+                          && unlearnedOk && cancelledOk && voiceMenuOk && styleMenuOk,
+                      "MIDI Learn ignores CC 120/121/123, captures CC 64/65 with immediate apply, flushHostNotification, unlearn, Esc banner cancel, and Voice/Style menus");
+            }
         }
 
         // 12. PopupMenu open + editor teardown safety (dismissAllActiveMenus() == false afterward)

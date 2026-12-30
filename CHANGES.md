@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.14
+- Added top-level MIDI Learn / MIDI Unlearn items to every parameter right-click menu (including faceplate VOICE and STYLE selectors), an in-editor MIDI Learn status and confirmation banner (Esc or click to cancel), and live learning status in the top utility pill.
+- Routed MIDI Learn and mapped CCs ahead of CC 1, Sustain (CC 64), and Portamento (CC 65) with immediate parameter sync while ignoring Channel Mode Messages (CC 120-127) during MIDI Learn.
+
 ## 2.0.13
 - Included `synchroLed` and `stereoChorusHw` in `Pss680Panel::computeVisualFingerprint()` so both LEDs repaint immediately when toggled while idle.
 - Matched Editor Deck FX toggle click polarity to the live hardware LED state when ROMs are loaded so ROM-enabled effects toggle off on the first click.

@@ -379,11 +379,11 @@ void Pss680Panel::rebuildLayout() {
 
     // VOICE / STYLE SELECT (x = 846..944): VOICE & STYLE top, 0 under VOICE, 1-9 in 3x3
     addBtn({ 850.0f, 224.0f, 42.0f, 20.0f }, "sel_voice", "Select: VOICE",
-           "VOICE Mode — Enter 2-digit voice number (00-99) on numeric keypad",
-           [this] { proc_.uiPressVoiceMode(); });
+           "VOICE Mode — Enter 2-digit voice number (00-99) on numeric keypad (Right/Alt-click for Lock / CC / Value)",
+           [this] { proc_.uiPressVoiceMode(); }, true, pss680::ParamId::Voice);
     addBtn({ 898.0f, 224.0f, 42.0f, 20.0f }, "sel_style", "Select: STYLE",
-           "STYLE Mode — Enter 2-digit accompaniment style number (00-99) on numeric keypad",
-           [this] { proc_.uiPressStyleMode(); });
+           "STYLE Mode — Enter 2-digit accompaniment style number (00-99) on numeric keypad (Right/Alt-click for Lock / CC / Value)",
+           [this] { proc_.uiPressStyleMode(); }, true, pss680::ParamId::Style);
     addBtn({ 850.0f, 256.0f, 26.0f, 16.0f }, "kp_0", "Keypad 0",
            "Numeric Keypad 0 — Enter 2-digit Voice or Style number (00-99)",
            [this] { proc_.uiPressKeypadDigit(0); });
@@ -901,12 +901,19 @@ void Pss680Panel::paintTopUtilityBar(juce::Graphics& g, const OpenAmPss680Proces
 
     // Compact status / live hover telemetry pill
     const juce::Rectangle<float> stPill(552.0f, 5.0f, 142.0f, 24.0f);
-    const bool showHintInPill = hoverStatusOverride_.isEmpty() && !injectedMode_ && statusHint_.isNotEmpty();
+    const bool isLearning = !injectedMode_ && proc_.midiCc().isLearning();
+    const bool showHintInPill = !isLearning && hoverStatusOverride_.isEmpty() && !injectedMode_ && statusHint_.isNotEmpty();
     g.setColour(juce::Colour(0xFF101318));
     g.fillRoundedRectangle(stPill, 4.0f);
-    g.setColour(showHintInPill ? pal::kSilkGold.withAlpha(0.75f) : juce::Colour(0xFF282E3A));
+    g.setColour((isLearning || showHintInPill) ? pal::kSilkGold.withAlpha(0.75f) : juce::Colour(0xFF282E3A));
     g.drawRoundedRectangle(stPill, 4.0f, 1.0f);
-    if (hoverStatusOverride_.isNotEmpty()) {
+    if (isLearning) {
+        g.setColour(pal::kSilkGold);
+        g.setFont(res_.condensedBold(10.0f));
+        g.drawText("LEARN: " + proc_.midiCc().learningDisplayName(),
+                   stPill.reduced(5.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+    }
+    if (!isLearning && hoverStatusOverride_.isNotEmpty()) {
         g.setColour(pal::kSilkGold);
         g.setFont(res_.mono(10.0f));
         g.drawText(hoverStatusOverride_, stPill.reduced(5.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
@@ -916,7 +923,7 @@ void Pss680Panel::paintTopUtilityBar(juce::Graphics& g, const OpenAmPss680Proces
         g.setFont(res_.condensedBold(10.0f));
         g.drawText(statusHint_, stPill.reduced(5.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
     }
-    if (hoverStatusOverride_.isEmpty() && !showHintInPill) {
+    if (!isLearning && hoverStatusOverride_.isEmpty() && !showHintInPill) {
         g.setColour(s.romsLoaded ? juce::Colour(0xFF56D996) : pal::kSilkBlue);
         g.fillEllipse(stPill.getX() + 7.0f, stPill.getCentreY() - 3.0f, 6.0f, 6.0f);
         g.setColour(pal::kSilkWhite);
@@ -2079,6 +2086,10 @@ bool Pss680Panel::keyPressed(const juce::KeyPress& key) {
         || dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
         return false;
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
+        if (proc_.midiCc().isLearning()) {
+            proc_.midiCc().cancelLearn();
+            return true;
+        }
         releaseAllPerformanceInputs();
         proc_.uiClearAllKeys();
         return true;

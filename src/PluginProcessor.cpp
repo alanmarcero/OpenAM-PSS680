@@ -449,6 +449,31 @@ void OpenAmPss680Processor::syncStandaloneParamsFromApvtsLocked() {
                 if (hw)
                     board_.selectDrumSet(s);
             }
+            if (!first && sp.id == pss680::ParamId::Style) {
+                const int st = std::clamp(int(std::lround(eff)), 0, 99);
+                standaloneFm_.setCurrentStyleIndex(st);
+                if (hw)
+                    board_.selectStyleNumber(st);
+            }
+            if (!first && sp.id == pss680::ParamId::Voice && midiCc_.assignment("voice") >= 0) {
+                const int v = std::clamp(int(std::lround(eff)), 0, 99);
+                currentProgram_.store(v, std::memory_order_relaxed);
+                activeBankIdx_.store(0, std::memory_order_relaxed);
+                activePatchIdx_.store(v, std::memory_order_relaxed);
+                if (!presetBanks_.empty() && size_t(v) < presetBanks_[0].presets.size()) {
+                    const auto vp = applyLockedParamsToPatch(presetBanks_[0].presets[size_t(v)].patch);
+                    standaloneFm_.setVoicePatch(vp, true);
+                    standaloneFm_.setCurrentVoiceIndex(v, false, 0);
+                    pendingPatch_ = vp;
+                    setPatchDisplayNameLocked(presetBanks_[0].presets[size_t(v)].name.c_str());
+                    pendingApvtsSync_.store(true, std::memory_order_release);
+                }
+                if (hw) {
+                    romVoiceSendPending_ = false;
+                    romVoiceSelectPending_ = v;
+                    sendPendingRomVoiceSelectLocked();
+                }
+            }
             continue;
         }
         if (sp.inVoicePatch) {
@@ -1523,13 +1548,15 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                     sendToBothBoards(raw, size_t(rawSize));
                 return;
             }
+            if (midiCc_.applyCc(cc, val)) {
+                syncStandaloneParamsFromApvtsLocked();
+                return;
+            }
             if (cc == 1) {
                 const float norm = float(std::clamp(val, 0, 127)) / 127.0f;
                 modWheelUi_ = norm;
                 modWheelAtomic_.store(norm, std::memory_order_relaxed);
                 standaloneFm_.setModWheel(norm);
-                if (midiCc_.applyCc(cc, val))
-                    return;
                 if (useHardwareRoms)
                     sendToBothBoards(raw, size_t(rawSize));
                 return;
@@ -1554,8 +1581,6 @@ void OpenAmPss680Processor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                     sendToBothBoards(raw, size_t(rawSize));
                 return;
             }
-            if (midiCc_.applyCc(cc, val))
-                return;
             if (useHardwareRoms)
                 sendToBothBoards(raw, size_t(rawSize));
             return;

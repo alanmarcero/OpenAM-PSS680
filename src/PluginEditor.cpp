@@ -400,6 +400,10 @@ bool OpenAmPss680Editor::keyPressed(const juce::KeyPress& key) {
     const bool textInputActive =
         dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
+        if (proc_.midiCc().isLearning()) {
+            proc_.midiCc().cancelLearn();
+            return true;
+        }
         if (patchBrowser_) {
             setBrowserOverlayVisible(false);
             return true;
