@@ -2149,7 +2149,9 @@ uint64_t Pss680Panel::computeVisualFingerprint(const OpenAmPss680Processor::UiSn
     h = hashMix(h, uint64_t(s.panel.activeFmVoices));
     h = hashMix(h, uint64_t(s.panel.activeDrumChans));
     h = hashMix(h, uint64_t(s.panel.effectLeds) | (uint64_t(s.panel.bankLeds) << 8)
-                   | (uint64_t(s.panel.seqLeds) << 16) | (uint64_t(s.panel.drumPadSet) << 24));
+                   | (uint64_t(s.panel.seqLeds) << 16) | (uint64_t(s.panel.drumPadSet) << 24)
+                   | (uint64_t(s.panel.synchroLed ? 1 : 0) << 32)
+                   | (uint64_t(s.panel.stereoChorusHw ? 1 : 0) << 33));
     for (uint8_t d : s.panel.dispRegs)
         h = hashMix(h, d);
     h = hashMix(h, uint64_t(std::lround(s.pitchBend * 1000.0f) + 2000));

@@ -467,7 +467,23 @@ bool Pss680EditorDeck::handleMouseDown(juce::Point<float> logicalPt, const juce:
 
     if (s.kind == ControlKind::Toggle) {
         const auto& sp = pss680::paramSpec(s.paramId);
-        const float next = (proc_.uiGetParamValue(s.paramId) >= 0.5f) ? 0.0f : 1.0f;
+        bool currentlyOn = (proc_.uiGetParamValue(s.paramId) >= 0.5f);
+        const auto snap = proc_.getUiSnapshot();
+        if (snap.romsLoaded) {
+            int fxBit = -1;
+            switch (s.paramId) {
+                case pss680::ParamId::FxVibrato:    fxBit = 0; break;
+                case pss680::ParamId::FxSustain:    fxBit = 1; break;
+                case pss680::ParamId::FxReverb:     fxBit = 2; break;
+                case pss680::ParamId::FxPortamento: fxBit = 3; break;
+                case pss680::ParamId::FxChorus:     fxBit = 4; break;
+                case pss680::ParamId::FxDuet:       fxBit = 5; break;
+                default: break;
+            }
+            if (fxBit >= 0)
+                currentlyOn = ((snap.panel.effectLeds & (1u << fxBit)) != 0) || (fxBit == 4 && snap.panel.stereoChorusHw);
+        }
+        const float next = currentlyOn ? 0.0f : 1.0f;
         proc_.uiBeginParamGesture(sp.apvtsId);
         setParamAndRefreshHover(s.paramId, next);
         proc_.uiEndParamGesture(sp.apvtsId);

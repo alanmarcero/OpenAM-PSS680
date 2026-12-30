@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.13
+- Included `synchroLed` and `stereoChorusHw` in `Pss680Panel::computeVisualFingerprint()` so both LEDs repaint immediately when toggled while idle.
+- Matched Editor Deck FX toggle click polarity to the live hardware LED state when ROMs are loaded so ROM-enabled effects toggle off on the first click.
+
 ## 2.0.12
 - Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `65C02` direct ROM/RAM fast-memory paths across both stacked boards, added bounded audio-thread lock spin-retry, and eliminated 30 Hz UI timer `boardMutex_` locks.
 
